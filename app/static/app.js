@@ -136,7 +136,7 @@ async function docsTable(el, target) {
   }
   const pending = d => d.latest_status === "Pending Review";
   const statusTag = d => chair() && pending(d)
-    ? `<select class="chip status-edit" data-status="${d.latest_version_id}" aria-label="Change document status"><option value="Current Approved Version">approved</option><option value="Pending Review" selected>pending approval</option><option value="Requires Revision">rejected</option></select>`
+    ? `<select class="chip status-edit" data-status="${d.latest_version_id}" aria-label="Change document status"><option value="Current Approved Version">approved</option><option value="Pending Review" selected>Pending Approval</option><option value="Requires Revision">rejected</option></select>`
     : badge(d.latest_status);
   const acts = d => `${chair() && pending(d) ? `<button class="sm sec" type="button" data-sg="${d.latest_version_id}">+ Signatory</button>` : ""}<button class="sm" type="button" data-open="${d.can_update ? d.latest_version_id || "" : d.current_version_id || ""}">Open</button>${d.my_pending_signature ? `<button class="sm sec" type="button" data-sign="${d.latest_version_id}">Sign</button>` : ""}${d.can_update ? `<button class="sm sec" type="button" data-update="${d.id}">Replace file</button>` : ""}${chair() ? `<button class="sm" type="button" data-r="${d.id}">Request update</button>` : ""}`;
   target.className = "files" + (viewMode === "grid" ? " grid" : "");
