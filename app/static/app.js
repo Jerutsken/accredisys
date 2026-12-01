@@ -2,6 +2,8 @@
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let me = null, csrf = "", meta = null;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const UPLOAD_TOO_LARGE_MESSAGE = "The file exceeds the 25 MB limit. Please try uploading a smaller file.";
 
 async function api(url, o = {}) {
   o.headers = { ...(o.headers || {}), "X-CSRF-Token": csrf };
@@ -19,7 +21,7 @@ const badge = s => `<span class="badge ${statusCls(s)}">${esc(s || "—")}</span
 const opts = (rows, val, lbl, all) => (all ? `<option value="">${all}</option>` : "") + rows.map(r => `<option value="${esc(r[val])}">${esc(typeof lbl === "function" ? lbl(r) : r[lbl])}</option>`).join("");
 const table = (heads, rows) => `<div class="tablewrap"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${heads.length}" class="muted">Nothing to show.</td></tr>`}</tbody></table></div>`;
 function modal(html, onSubmit) {
-  const d = $("#dlg"); d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:12px"><button class="sec" value="x" formnovalidate>Close</button>${onSubmit ? "<button value='ok'>Submit</button>" : ""}</div></form>`;
+  const d = $("#dlg"); d.className = ""; d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:12px"><button class="sec" value="x" formnovalidate>Close</button>${onSubmit ? "<button value='ok'>Submit</button>" : ""}</div></form>`;
   d.onclose = null; d.showModal();
   if (onSubmit) d.querySelector("form").onsubmit = e => { e.preventDefault(); if (e.submitter?.value === "x") return d.close(); run(async () => { await onSubmit(Object.fromEntries(new FormData(e.target))); d.close(); })(); };
   return d;
@@ -56,7 +58,6 @@ $("#logout").onclick = run(async () => { await api("/logout", { method: "POST" }
 const SCREENS = {
   home: ["Home", ["dept_chair", "faculty"]],
   repository: ["Evidence Repository", ["dept_chair", "faculty", "external_evaluator"]],
-  upload: ["Upload", ["dept_chair", "faculty"]],
   requirements: ["Requirements", ["dept_chair", "faculty"]],
   dashboard: ["Compliance Dashboard", ["dept_chair", "faculty"]],
   faculty: ["Faculty/Teaching Information", ["dept_chair", "faculty"]],
@@ -70,7 +71,6 @@ const ICONS = {
   home: "home",
   repository: "evidence-repository",
   certifications: "certification-repository",
-  upload: "upload",
   requirements: "requirements",
   faculty: "faculty-information",
   dashboard: "compliance-dashboard",
@@ -87,13 +87,16 @@ async function start() {
   $("#login").classList.add("hidden"); $("#shell").classList.remove("hidden");
   $("#who").textContent = `${me.name} · ${me.role.replace("_", " ")}`;
   $("#nav").innerHTML = Object.entries(SCREENS).filter(([, v]) => v[1].includes(me.role) && !v[2]).map(([k, v]) => `<a data-k="${k}" href="#${k}"><span class="ic"><svg aria-hidden="true" focusable="false"><use href="/static/icons/sprite.svg#icon-${ICONS[k]}"></use></svg></span>${v[0]}</a>`).join("");
-  $("#avatar").textContent = (me.name || "?")[0].toUpperCase(); $("#avatar").className = "avatar"; $("#newbtn").classList.toggle("hidden", !["dept_chair", "faculty"].includes(me.role));
+  $("#avatar").textContent = (me.name || "?")[0].toUpperCase(); $("#avatar").className = "avatar";
   route();
 }
 async function route() {
   if (!me) return;
   document.body.classList.remove("navopen");
-  let [k, arg] = location.hash.slice(1).split("/"); if (!SCREENS[k] || !SCREENS[k][1].includes(me.role)) k = me.role === "external_evaluator" ? "repository" : "home";
+  let [k, arg] = location.hash.slice(1).split("/");
+  if (k === "upload" && ["dept_chair", "faculty"].includes(me.role)) [k, arg] = ["repository", "upload"];
+  if (!SCREENS[k] || !SCREENS[k][1].includes(me.role)) k = me.role === "external_evaluator" ? "repository" : "home";
+  if (k === "repository" && arg === "upload") history.replaceState(null, "", "#repository");
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.k === (k === "view" ? "repository" : k)));
   $("#main").className = k === "view" ? "vmain" : "";
   $("#main").innerHTML = `<p class="muted">Loading…</p>`;
@@ -111,7 +114,7 @@ VIEWS.home = async el => {   // 3.1 #2
   <div class="grid"><div class="card stat"><b>${d.documents}</b>Documents</div><div class="card stat"><b>${d.completion_pct}%</b>Requirements completed</div>
   <div class="card stat"><b>${d.review_queue}</b>Awaiting review</div><div class="card stat"><b>${rr.length}</b>Updates needing attention</div></div>
   <div class="panel"><h3>Updates needing your attention</h3>${rr.length ? table(["Document", "Message"], rr.map(r => `<tr><td><a href="#repository" data-attention-doc="${r.document_id}">${esc(r.document_title)}</a></td><td>${esc(r.message)}</td></tr>`)) : "<p class='muted'>No pending correction requests.</p>"}</div>
-  <div class="panel"><h3>Quick links</h3><div class="row"><button onclick="location.hash='repository'">Search documents</button><button onclick="location.hash='upload'">Upload a document</button><button onclick="location.hash='requirements'">View requirements</button></div></div>`;
+  <div class="panel"><h3>Quick links</h3><div class="row"><button onclick="location.hash='repository'">Search documents</button><button onclick="location.hash='repository/upload'">Upload a document</button><button onclick="location.hash='requirements'">View requirements</button></div></div>`;
   el.querySelectorAll("[data-attention-doc]").forEach(link => link.onclick = e => {
     e.preventDefault();
     searchQ = "";
@@ -121,7 +124,7 @@ VIEWS.home = async el => {   // 3.1 #2
   });
 };
 
-let viewMode = "list", searchQ = "", repositoryFocusDocId = null;
+let searchQ = "", repositoryFocusDocId = null;
 const hue = t => [...(t || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
 const fileIcon = t => `<span class="fi" style="--h:${hue(t)}">${esc((t || "?")[0].toUpperCase())}</span>`;
 async function docsTable(el, target) {
@@ -139,9 +142,8 @@ async function docsTable(el, target) {
     ? `<select class="chip status-edit" data-status="${d.latest_version_id}" aria-label="Change document status"><option value="Current Approved Version">approved</option><option value="Pending Review" selected>Pending Approval</option><option value="Requires Revision">rejected</option></select>`
     : badge(d.latest_status);
   const acts = d => `${chair() && pending(d) ? `<button class="sm sec" type="button" data-sg="${d.latest_version_id}">+ Signatory</button>` : ""}<button class="sm" type="button" data-open="${d.can_update ? d.latest_version_id || "" : d.current_version_id || ""}">Open</button>${d.my_pending_signature ? `<button class="sm sec" type="button" data-sign="${d.latest_version_id}">Sign</button>` : ""}${d.can_update ? `<button class="sm sec" type="button" data-update="${d.id}">Replace file</button>` : ""}${chair() ? `<button class="sm" type="button" data-r="${d.id}">Request update</button>` : ""}`;
-  target.className = "files" + (viewMode === "grid" ? " grid" : "");
-  target.innerHTML = !rows.length ? `<p class="muted empty">No documents match. Try clearing a filter.</p>` : viewMode === "grid"
-    ? rows.map(d => `<div class="fcard" data-v="${d.id}" data-updateable="${d.can_update}"><div class="thumb">${fileIcon(d.document_type)}</div><div class="fmeta"><b>${esc(d.title)}</b><small>${esc(d.category)} · ${esc(d.school_year)}</small>${statusTag(d)}<small>${pending(d) && d.sig_total ? `${d.sig_done}/${d.sig_total} signatories signed` : ""}</small><div class="acts cardacts">${acts(d)}</div></div></div>`).join("")
+  target.className = "files";
+  target.innerHTML = !rows.length ? `<p class="muted empty">No documents match. Try clearing a filter.</p>`
     : `<div class="frow fhead"><span></span><span>Name</span><span>Category</span><span>Course</span><span>Year / Sem</span><span>Status</span><span></span></div>` +
       rows.map(d => `<div class="frow" data-v="${d.id}" data-updateable="${d.can_update}">${fileIcon(d.document_type)}<span class="fname">${esc(d.title)}<small>${esc(d.document_type)} · v${d.latest_version}</small></span><span>${esc(d.category)}</span><span>${esc(d.course || "—")}</span><span>${esc(d.school_year)} · ${esc(d.semester)}</span><span>${statusTag(d)}${pending(d) && d.sig_total ? `<small class="muted">${d.sig_done}/${d.sig_total} signatories signed</small>` : ""}</span><span class="acts">${acts(d)}</span></div>`).join("");
   target.querySelectorAll("[data-v]").forEach(r => r.onclick = run(() => versionsDialog(
@@ -190,23 +192,80 @@ async function docsTable(el, target) {
   target.querySelectorAll("[data-r]").forEach(b => b.onclick = e => { e.stopPropagation(); modal(`<h3>Request update / correction</h3><label>Message to document owner<textarea name="message" required></textarea></label>`,
     async v => { await api(`/api/documents/${b.dataset.r}/revision-requests`, { json: v }); toast("Request sent."); }); });
 }
-VIEWS.repository = async el => {   // 3.1 #3
+function openUploadDialog(afterUpload) {
+  const d = $("#dlg");
+  d.className = "upload-dialog";
+  d.innerHTML = `<form id="up"><h2>Upload Document</h2><div class="row">
+    <label>Title*<input name="title" required></label><label>Document type*<select name="document_type" required><option value="" disabled selected>Select document type</option><option value="syllabus">Syllabus</option><option value="exam">Exam</option><option value="credential">Credential</option></select></label></div>
+    <label>Description<input name="description"></label><div class="row">
+    <label>Category*<select name="category_id" required>${opts(meta.categories, "id", c => (c.parent_id ? "— " : "") + c.name)}</select></label>
+    <label>Course<select name="course_id">${opts(meta.courses, "id", "code", "None")}</select></label>
+    <label>School year*<input name="school_year" required pattern="\\d{4}-\\d{4}" placeholder="2026-2027"></label>
+    <label>Semester*<select name="semester"><option>1st</option><option>2nd</option><option>Summer</option></select></label></div>
+    <label>File* (pdf, docx, xlsx, pptx, images; max 25 MB)<input id="upload-file" type="file" name="file" required></label>
+    <div id="upload-error" class="upload-error hidden" role="alert" aria-live="assertive"></div>
+    <p class="muted">Uploads matching an existing document’s title, category, course, school year, semester, and type are added as a new version for review. Otherwise, a new repository entry is created. Version history is retained; files are kept only for the two latest approved versions, latest pending upload, and latest rejected upload.</p>
+    <div class="row upload-dialog-actions"><button type="button" class="sec" id="cancel-upload">Cancel</button><button type="submit">Upload for review</button></div></form>`;
+  d.onclose = () => { d.className = ""; };
+  d.showModal();
+  $("#cancel-upload", d).onclick = () => d.close();
+  const uploadError = $("#upload-error", d);
+  const showUploadError = message => {
+    uploadError.textContent = message;
+    uploadError.classList.remove("hidden");
+  };
+  const clearUploadError = () => {
+    uploadError.textContent = "";
+    uploadError.classList.add("hidden");
+  };
+  const fileInput = $("#upload-file", d);
+  fileInput.onchange = () => {
+    if (fileInput.files[0]?.size > MAX_UPLOAD_BYTES) showUploadError(UPLOAD_TOO_LARGE_MESSAGE);
+    else clearUploadError();
+  };
+  $("#up", d).onsubmit = async e => {
+    e.preventDefault();
+    if (fileInput.files[0]?.size > MAX_UPLOAD_BYTES) {
+      showUploadError(UPLOAD_TOO_LARGE_MESSAGE);
+      return;
+    }
+    clearUploadError();
+    let r;
+    try {
+      r = await api("/api/documents", { method: "POST", body: new FormData(e.target) });
+    } catch (error) {
+      showUploadError(error instanceof Error ? error.message : "The upload failed. Please try again.");
+      return;
+    }
+    toast(r.matched_existing
+      ? `Uploaded as version ${r.version_no} of document #${r.document_id} for review.`
+      : `Uploaded as a new document (#${r.document_id}) for review.`);
+    d.close();
+    await run(afterUpload)();
+  };
+}
+
+VIEWS.repository = async (el, arg) => {   // 3.1 #3
   const sel = (n, label, inner) => `<select name="${n}" class="chip"><option value="">${label}</option>${inner}</select>`;
-  el.innerHTML = `<div class="bar2"><h2>Evidence Repository</h2><div class="seg"><button data-m="list" class="${viewMode === "list" ? "on" : ""}" title="List view">☰</button><button data-m="grid" class="${viewMode === "grid" ? "on" : ""}" title="Grid view">▦</button></div></div>
+  el.innerHTML = `<div class="bar2"><h2>Evidence Repository</h2></div>
   ${me.role === "external_evaluator" ? `<p class="muted">Read-only view: only documents approved for your access are listed.</p>` : ""}
   <form id="repository-search" class="search repository-search"><input id="gsearch" value="${esc(searchQ)}" placeholder="Search in repository" aria-label="Search documents"><button type="submit">Search</button></form>
   <form id="flt" class="chips"><input type="hidden" name="q" value="${esc(searchQ)}">
     ${sel("category_id", "Category", opts(meta.categories, "id", "name"))}${sel("course_id", "Course", opts(meta.courses, "id", "code"))}
     <input name="school_year" class="chip" placeholder="School year" size="10">${sel("semester", "Semester", "<option>1st</option><option>2nd</option><option>Summer</option>")}
     <input name="document_type" class="chip" placeholder="Type" size="9">${sel("approval_status", "Status", "<option>Pending Review</option><option>Current Approved Version</option><option>Requires Revision</option>")}
-    <button type="button" class="link" id="clr">Clear filters</button></form>
+    <button type="button" class="link" id="clr">Clear filters</button>${["dept_chair", "faculty"].includes(me.role) ? `<button id="new-upload" class="new-upload-button" type="button"><span class="upload-plus" aria-hidden="true"></span>New upload</button>` : ""}</form>
   ${searchQ ? `<p class="muted">Results for “${esc(searchQ)}”</p>` : ""}<div id="docs"></div>`;
   const go = run(() => docsTable(el, $("#docs")));
   const fl = $("#flt", el); fl.onchange = go; fl.onsubmit = e => { e.preventDefault(); go(); };
   $("#repository-search", el).onsubmit = e => { e.preventDefault(); searchQ = $("#gsearch", el).value.trim(); route(); };
   $("#clr", el).onclick = () => { searchQ = ""; route(); };
-  el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { viewMode = b.dataset.m; route(); });
   await go();
+  if (arg === "upload" && ["dept_chair", "faculty"].includes(me.role)) {
+    openUploadDialog(() => docsTable(el, $("#docs")));
+  }
+  const uploadButton = $("#new-upload", el);
+  if (uploadButton) uploadButton.onclick = () => openUploadDialog(() => docsTable(el, $("#docs")));
 };
 
 async function versionsDialog(id, after, canUpdate) {   // 3.1 #4 version history
@@ -268,27 +327,6 @@ VIEWS.certifications = async el => {
   $("#cflt", el).onreset = () => { $("#cq", el).value = ""; setTimeout(draw); };
   el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { certMode = b.dataset.m; route(); });
   draw();
-};
-
-VIEWS.upload = async el => {
-  el.innerHTML = `<h2>Upload Document</h2><form id="up" class="panel"><div class="row">
-    <label>Title*<input name="title" required></label><label>Document type*<select name="document_type" required><option value="" disabled selected>Select document type</option><option value="syllabus">Syllabus</option><option value="exam">Exam</option><option value="credential">Credential</option></select></label></div>
-    <label>Description<input name="description"></label><div class="row">
-    <label>Category*<select name="category_id" required>${opts(meta.categories, "id", c => (c.parent_id ? "— " : "") + c.name)}</select></label>
-    <label>Course<select name="course_id">${opts(meta.courses, "id", "code", "None")}</select></label>
-    <label>School year*<input name="school_year" required pattern="\\d{4}-\\d{4}" placeholder="2026-2027"></label>
-    <label>Semester*<select name="semester"><option>1st</option><option>2nd</option><option>Summer</option></select></label></div>
-    <label>File* (pdf, docx, xlsx, pptx, images; max 25 MB)<input type="file" name="file" required></label>
-    <button>Upload for review</button></form>
-    <p class="muted">Uploads matching an existing document’s title, category, course, school year, semester, and type are added as a new version for review. Otherwise, a new repository entry is created. Version history is retained; files are kept only for the two latest approved versions, latest pending upload, and latest rejected upload.</p>`;
-  $("#up").onsubmit = run(async e => {
-    e.preventDefault();
-    const r = await api("/api/documents", { method: "POST", body: new FormData(e.target) });
-    toast(r.matched_existing
-      ? `Uploaded as version ${r.version_no} of document #${r.document_id} for review.`
-      : `Uploaded as a new document (#${r.document_id}) for review.`);
-    e.target.reset();
-  });
 };
 
 VIEWS.requirements = async el => {   // 3.1 #6

@@ -81,6 +81,10 @@ def create_app(config: dict | None = None) -> Flask:
     def bad(e):
         return jsonify(error=getattr(e, "description", "Bad request")), 400
 
+    @app.errorhandler(413)
+    def too_large(e):
+        return jsonify(error="The file exceeds the 25 MB limit. Please try uploading a smaller file."), 413
+
     @app.errorhandler(415)
     def unsupported(e):
         return jsonify(error="Preview is available for PDF files only."), 415

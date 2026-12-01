@@ -184,6 +184,29 @@ class WorkflowTests(Base):
                 2,
             )
 
+    def test_oversized_upload_returns_user_friendly_error(self):
+        faculty = self.login("f1@t")
+        self.app.config["MAX_CONTENT_LENGTH"] = 128
+        response = self.post(
+            faculty,
+            "/api/documents",
+            data={
+                "title": "Large file",
+                "category_id": 1,
+                "school_year": "2026-2027",
+                "semester": "1st",
+                "document_type": "syllabus",
+                "file": (io.BytesIO(b"x" * 1024), "large.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(
+            response.get_json()["error"],
+            "The file exceeds the 25 MB limit. Please try uploading a smaller file.",
+        )
+
     def test_upload_with_different_metadata_creates_new_entry(self):
         faculty = self.login("f1@t")
         first = self.upload(faculty, "Different semesters").get_json()
