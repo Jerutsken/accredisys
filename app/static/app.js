@@ -462,7 +462,7 @@ const facultySummary = d => {
     <dt>Highest degree</dt><dd>${esc(p.highest_degree || "—")}</dd><dt>Specialization</dt><dd>${esc(p.specialization || "—")}</dd>
     </dl></div></section>
     <section class="panel"><h3>Faculty records</h3><p class="muted">${esc(p.faculty_status)} · ${esc(p.highest_degree || "degree not set")} ${p.specialization ? "· " + esc(p.specialization) : ""}</p>
-    ${table(["Type", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}</section>`;
+    ${table(["Type", "Title", "Description", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}</section>`;
 };
 
 VIEWS.faculty = async el => {   // 3.1 #7
@@ -499,39 +499,61 @@ VIEWS.profile = async el => {
   if (!["faculty", "dept_chair"].includes(me.role)) return;
   const d = await api("/api/faculty/me"), p = d.profile;
   const selectedCourses = new Set(d.courses.map(c => String(c.id)));
-  $("#profile-faculty").innerHTML = `<form id="faculty-profile-form" class="panel faculty-profile-form" enctype="multipart/form-data">
-    <h3>Faculty/Teaching Information</h3><p class="muted">Update your faculty details and courses handled. This information is visible to you and the Department Chair.</p>
-    <div class="faculty-photo-field">${facultyPhoto(p, p.id)}<label>2×2 photo (JPG, PNG, or WebP; up to 5 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label></div>
-    <div class="faculty-profile-fields">
-      <label>Full name<input name="full_name" value="${esc(p.full_name)}" maxlength="160" required></label>
-      <label>UST email<input name="ust_email" type="email" value="${esc(p.ust_email || "")}" maxlength="254"></label>
-      <label>Address<textarea name="address" maxlength="1000">${esc(p.address || "")}</textarea></label>
-      <label>Contact number<input name="contact_number" type="tel" value="${esc(p.contact_number || "")}" maxlength="40"></label>
-      <label>Facebook name<input name="facebook_name" value="${esc(p.facebook_name || "")}" maxlength="120"></label>
-      <label>Faculty status<select name="faculty_status"><option value="Full-time" ${p.faculty_status === "Full-time" ? "selected" : ""}>Full-time</option><option value="Part-time" ${p.faculty_status === "Part-time" ? "selected" : ""}>Part-time</option></select></label>
-      <label>Date started/appointed<input name="date_started" type="date" value="${esc(p.date_started || "")}"></label>
-      <fieldset class="course-checkboxes"><legend>Courses handled</legend><small class="muted">Select all courses you currently handle.</small>
-        <div class="course-checkbox-list">${meta.courses.length
-          ? meta.courses.map(c => `<label><input type="checkbox" name="course_ids" value="${c.id}" ${selectedCourses.has(String(c.id)) ? "checked" : ""}> <span>${esc(c.code)} — ${esc(c.title)}</span></label>`).join("")
-          : `<p class="muted">No courses are currently available.</p>`}
-        </div>
-      </fieldset>
-    </div><button type="submit">Save information</button></form>
-    <section class="panel"><h3>Faculty records</h3>${table(["Type", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}
+  const profileContainer = $("#profile-faculty");
+  const renderFacultyProfile = editing => {
+    profileContainer.innerHTML = editing
+      ? `<form id="faculty-profile-form" class="panel faculty-profile-form" enctype="multipart/form-data">
+          <h3>Faculty/Teaching Information</h3><p class="muted">Update your faculty details and courses handled. This information is visible to you and the Department Chair.</p>
+          <div class="faculty-photo-field">${facultyPhoto(p, p.id)}<label>2×2 photo (JPG, PNG, or WebP; up to 5 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label></div>
+          <div class="faculty-profile-fields">
+            <label>Full name<input name="full_name" value="${esc(p.full_name)}" maxlength="160" required></label>
+            <label>UST email<input name="ust_email" type="email" value="${esc(p.ust_email || "")}" maxlength="254"></label>
+            <label>Address<textarea name="address" maxlength="1000">${esc(p.address || "")}</textarea></label>
+            <label>Contact number<input name="contact_number" type="tel" value="${esc(p.contact_number || "")}" maxlength="40"></label>
+            <label>Facebook name<input name="facebook_name" value="${esc(p.facebook_name || "")}" maxlength="120"></label>
+            <label>Faculty status<select name="faculty_status"><option value="Full-time" ${p.faculty_status === "Full-time" ? "selected" : ""}>Full-time</option><option value="Part-time" ${p.faculty_status === "Part-time" ? "selected" : ""}>Part-time</option></select></label>
+            <label>Date started/appointed<input name="date_started" type="date" value="${esc(p.date_started || "")}"></label>
+            <fieldset class="course-checkboxes"><legend>Courses handled</legend><small class="muted">Select all courses you currently handle.</small>
+              <div class="course-checkbox-list">${meta.courses.length
+                ? meta.courses.map(c => `<label><input type="checkbox" name="course_ids" value="${c.id}" ${selectedCourses.has(String(c.id)) ? "checked" : ""}> <span>${esc(c.code)} — ${esc(c.title)}</span></label>`).join("")
+                : `<p class="muted">No courses are currently available.</p>`}
+              </div>
+            </fieldset>
+          </div><button type="submit">Save</button></form>`
+      : `<section class="panel faculty-summary">
+          <h3>Faculty/Teaching Information</h3>
+          <p class="muted">This information is visible to you and the Department Chair.</p>
+          <div class="faculty-summary-body">${facultyPhoto(p, p.id)}<dl>
+            <dt>Full name</dt><dd>${esc(p.full_name)}</dd>
+            <dt>UST email</dt><dd>${esc(p.ust_email || "—")}</dd>
+            <dt>Address</dt><dd>${esc(p.address || "—")}</dd>
+            <dt>Contact number</dt><dd>${esc(p.contact_number || "—")}</dd>
+            <dt>Facebook name</dt><dd>${esc(p.facebook_name || "—")}</dd>
+            <dt>Faculty status</dt><dd>${esc(p.faculty_status)}</dd>
+            <dt>Date started/appointed</dt><dd>${esc(p.date_started || "—")}</dd>
+            <dt>Courses handled</dt><dd>${d.courses.length ? d.courses.map(c => `${esc(c.code)} — ${esc(c.title)}`).join("<br>") : "—"}</dd>
+          </dl></div>
+          <button id="edit-faculty-profile" class="sm sec" type="button">Edit</button></section>`;
+    const form = $("#faculty-profile-form", profileContainer);
+    if (form) form.onsubmit = run(async e => {
+      e.preventDefault();
+      const formData = new FormData(e.target);
+      await api(`/api/faculty/${p.id}/profile`, { method: "PUT", body: formData });
+      me.name = formData.get("full_name");
+      $("#who").textContent = `${me.name} · ${me.role.replace("_", " ")}`;
+      $("#avatar").textContent = (me.name || "?")[0].toUpperCase();
+      toast("Faculty/Teaching Information saved.");
+      await VIEWS.profile(el);
+    });
+    const editButton = $("#edit-faculty-profile", profileContainer);
+    if (editButton) editButton.onclick = () => renderFacultyProfile(true);
+  };
+  renderFacultyProfile(false);
+  profileContainer.insertAdjacentHTML("beforeend", `<section class="panel"><h3>Faculty records</h3>${table(["Type", "Title", "Description", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}
     <form id="faculty-record-form"><h3>Add record</h3><div class="row"><label>Type<select name="kind"><option>education</option><option>credential</option><option>award</option><option>research</option><option>activity</option></select></label>
-    <label>Title<input name="title" required></label><label>Detail<input name="detail"></label><label>Year<input name="year" type="number" min="1950" max="2100"></label>
-    <label>Scope<select name="scope"><option>local</option><option>international</option></select></label><button>Add</button></div></form></section>`;
-  $("#faculty-profile-form").onsubmit = run(async e => {
-    e.preventDefault();
-    const formData = new FormData(e.target);
-    await api(`/api/faculty/${p.id}/profile`, { method: "PUT", body: formData });
-    me.name = formData.get("full_name");
-    $("#who").textContent = `${me.name} · ${me.role.replace("_", " ")}`;
-    $("#avatar").textContent = (me.name || "?")[0].toUpperCase();
-    toast("Faculty/Teaching Information saved.");
-    await VIEWS.profile(el);
-  });
-  $("#faculty-record-form").onsubmit = run(async e => {
+    <label>Title<input name="title" required></label><label>Description<input name="detail"></label><label>Year<input name="year" type="number" min="1950" max="2100"></label>
+    <label>Scope<select name="scope"><option>local</option><option>international</option></select></label><button>Add</button></div></form></section>`);
+  $("#faculty-record-form", profileContainer).onsubmit = run(async e => {
     e.preventDefault();
     await api(`/api/faculty/${p.id}/records`, { json: Object.fromEntries(new FormData(e.target)) });
     toast("Record added.");
@@ -553,7 +575,7 @@ VIEWS.admin = async el => {   // 3.1 #9
   <label>Temporary password (10+ chars)<input name="password" type="password" minlength="10" required></label>
   <label>Role<select name="role"><option value="faculty">Faculty</option><option value="dept_chair">Department Chair</option><option value="external_evaluator">External evaluator (temporary)</option></select></label><button>Create</button></div></form></div>
   <div class="panel"><h3>Evaluator access requests</h3>${table(["Evaluator", "Document", "Status", ""], ar.map(r => `<tr><td>${esc(r.evaluator)}</td><td>${esc(r.title)}</td><td>${badge(r.status)}</td><td>${r.status === "Pending" ? `<button class="sm" data-a="${r.id}|Approved">Approve</button> <button class="sm bad" data-a="${r.id}|Denied">Deny</button>` : ""}</td></tr>`))}</div>
-  <div class="panel"><h3>Backup and recovery</h3><button id="bk" class="backup-create">Back up now</button>${table(["#", "Created", "Kind", ""], bk.map(b => `<tr><td>${b.id}</td><td>${esc(b.created_at)}</td><td>${esc(b.kind)}</td><td><button class="sm sec" data-rs="${b.id}">Restore</button></td></tr>`))}</div>`;
+  <div class="panel"><h3>Backup and recovery</h3><button id="bk" class="backup-create">Back up now</button>${table(["#", "Created", "Type", ""], bk.map(b => `<tr><td>${b.id}</td><td>${esc(b.created_at)}</td><td>${esc(b.kind)}</td><td><button class="sm sec" data-rs="${b.id}">Restore</button></td></tr>`))}</div>`;
   el.querySelectorAll("[data-d]").forEach(b => b.onclick = run(async () => { if (!confirm("Deactivate this account? Access is revoked immediately.")) return; await api(`/api/admin/users/${b.dataset.d}/deactivate`, { method: "POST" }); route(); }));
   el.querySelectorAll("[data-a]").forEach(b => b.onclick = run(async () => { const [id, status] = b.dataset.a.split("|"); await api(`/api/admin/access-requests/${id}/decide`, { json: { status } }); route(); }));
   $("#bk", el).onclick = run(async () => { await api("/api/admin/backups", { method: "POST" }); toast("Backup created."); route(); });
