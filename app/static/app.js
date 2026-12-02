@@ -266,6 +266,7 @@ VIEWS.repository = async (el, arg) => {   // 3.1 #3
       <form id="evaluator-search" class="search repository-search"><input id="evaluator-query" placeholder="Search accreditation evidence" aria-label="Search accreditation evidence"><button type="submit">Search</button></form>
       <form id="evaluator-filters" class="chips" aria-label="Filter accreditation evidence">
         ${filterSelect("course", "courses", "course")}${filterSelect("school_year", "school years", "school_year")}${filterSelect("semester", "semesters", "semester")}${filterSelect("document_type", "types", "document_type")}
+        <select name="request_status" class="chip" aria-label="Filter by request status"><option value="">All statuses</option><option value="requested">Already requested access</option><option value="not_requested">Not yet requested</option></select>
         <button type="reset" class="link">Clear filters</button>
       </form>
       <p id="evaluator-count" class="muted" role="status" aria-live="polite"></p><div id="evaluator-docs"></div>`;
@@ -278,12 +279,27 @@ VIEWS.repository = async (el, arg) => {   // 3.1 #3
         && (!filters.course || d.course === filters.course)
         && (!filters.school_year || d.school_year === filters.school_year)
         && (!filters.semester || d.semester === filters.semester)
-        && (!filters.document_type || d.document_type === filters.document_type));
+        && (!filters.document_type || d.document_type === filters.document_type)
+        && (filters.request_status !== "requested" || requestStatuses.has(String(d.id)))
+        && (filters.request_status !== "not_requested" || !requestStatuses.has(String(d.id))));
       $("#evaluator-count", el).textContent = `${filtered.length} ${filtered.length === 1 ? "document" : "documents"} shown`;
       $("#evaluator-docs", el).innerHTML = table(
         ["Name", "Category", "Course", "School Year / Semester", "Type", ""],
-        filtered.map(d => `<tr><td>${esc(d.title)}</td><td>${esc(d.category)}</td><td>${esc(d.course || "—")}</td><td>${esc(d.school_year)} · ${esc(d.semester)}</td><td>${esc(d.document_type)}</td><td>${requestStatuses.has(String(d.id)) ? badge(requestStatuses.get(String(d.id))) : `<button class="sm" type="button" data-q="${d.id}">Request Access</button>`}</td></tr>`),
+        filtered.map(d => {
+          const requestStatus = requestStatuses.get(String(d.id));
+          const action = requestStatus === "Approved"
+            ? `${badge(requestStatus)} <button class="sm" type="button" data-open="${d.current_version_id}" aria-label="Open ${esc(d.title)}">Open</button>`
+            : requestStatus === "Denied"
+              ? `${badge(requestStatus)} <button class="sm" type="button" data-q="${d.id}">Request Access</button>`
+              : requestStatus
+                ? badge(requestStatus)
+                : `<button class="sm" type="button" data-q="${d.id}">Request Access</button>`;
+          return `<tr><td>${esc(d.title)}</td><td>${esc(d.category)}</td><td>${esc(d.course || "—")}</td><td>${esc(d.school_year)} · ${esc(d.semester)}</td><td>${esc(d.document_type)}</td><td>${action}</td></tr>`;
+        }),
       );
+      $("#evaluator-docs", el).querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
+        location.hash = "view/" + b.dataset.open;
+      });
       $("#evaluator-docs", el).querySelectorAll("[data-q]").forEach(b => b.onclick = run(async () => {
         b.disabled = true;
         b.textContent = "Submitting…";

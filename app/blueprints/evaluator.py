@@ -25,7 +25,7 @@ def catalog():
     _only_evaluator()
     rows = get_db().execute(
         _EVIDENCE_CATEGORIES +
-        "SELECT d.id, d.title, d.school_year, d.semester, d.document_type, "
+        "SELECT d.id, d.title, d.school_year, d.semester, d.document_type, d.current_version_id, "
         "c.name AS category, co.code AS course "
         "FROM documents d JOIN categories c ON c.id=d.category_id "
         "LEFT JOIN courses co ON co.id=d.course_id "
@@ -55,6 +55,11 @@ def create():
             "AND d.category_id IN (SELECT id FROM evidence_categories)", (doc,)).fetchone():
         abort(404)
     db.execute("INSERT OR IGNORE INTO access_requests (evaluator_id, document_id) VALUES (?,?)", (g.user["id"], doc))
+    db.execute(
+        "UPDATE access_requests SET status='Pending', decided_by=NULL, decided_at=NULL "
+        "WHERE evaluator_id=? AND document_id=? AND status='Denied'",
+        (g.user["id"], doc),
+    )
     audit("access_request.create", "document", int(doc))
     db.commit()
     return jsonify(ok=True), 201

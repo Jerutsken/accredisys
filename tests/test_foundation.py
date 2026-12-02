@@ -552,6 +552,10 @@ class WorkflowTests(Base):
                          {root_doc["document_id"], area_doc["document_id"]})
         self.assertTrue(all(doc["document_type"] == "syllabus" and "course" in doc for doc in catalog))
         self.assertEqual(
+            {doc["current_version_id"] for doc in catalog},
+            {root_doc["version_id"], area_doc["version_id"]},
+        )
+        self.assertEqual(
             self.post(ev, "/api/access-requests", json={"document_id": root_doc["document_id"]}).status_code,
             201,
         )
@@ -559,6 +563,20 @@ class WorkflowTests(Base):
             ev.get("/api/access-requests").get_json()[0]["document_id"],
             root_doc["document_id"],
         )
+        request_id = ev.get("/api/access-requests").get_json()[0]["id"]
+        self.post(ch, f"/api/admin/access-requests/{request_id}/decide", json={"status": "Denied"})
+        self.assertEqual(
+            self.post(ev, "/api/access-requests", json={"document_id": root_doc["document_id"]}).status_code,
+            201,
+        )
+        request = ev.get("/api/access-requests").get_json()[0]
+        self.assertEqual(request["status"], "Pending")
+        with self.app.app_context():
+            row = get_db().execute(
+                "SELECT decided_by, decided_at FROM access_requests WHERE id=?", (request_id,)
+            ).fetchone()
+            self.assertIsNone(row["decided_by"])
+            self.assertIsNone(row["decided_at"])
         self.assertEqual(
             self.post(ev, "/api/access-requests", json={"document_id": other_doc["document_id"]}).status_code,
             404,
