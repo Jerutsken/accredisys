@@ -32,7 +32,7 @@ def create_user():
                          (d["email"].lower(), d["full_name"], generate_password_hash(d["password"]), role, secret, expires)).lastrowid
     except sqlite3.IntegrityError:
         abort(400, "An account with that email already exists.")
-    if role == "faculty":
+    if role in ("faculty", "dept_chair"):
         db.execute("INSERT INTO faculty_profiles (user_id) VALUES (?)", (uid,))
     audit("user.create", "user", uid, {"role": role})
     db.commit()

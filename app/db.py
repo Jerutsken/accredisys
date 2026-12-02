@@ -31,7 +31,7 @@ def migrate_faculty_profile_schema():
     tables = {r["name"] for r in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     ).fetchall()}
-    if "faculty_profiles" not in tables or "courses" not in tables:
+    if not {"faculty_profiles", "courses", "users"}.issubset(tables):
         return
 
     columns = {r["name"] for r in db.execute("PRAGMA table_info(faculty_profiles)").fetchall()}
@@ -52,6 +52,10 @@ def migrate_faculty_profile_schema():
         "faculty_id INTEGER NOT NULL REFERENCES faculty_profiles(id) ON DELETE CASCADE, "
         "course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE, "
         "PRIMARY KEY (faculty_id, course_id))"
+    )
+    db.execute(
+        "INSERT OR IGNORE INTO faculty_profiles (user_id) "
+        "SELECT id FROM users WHERE role='dept_chair'"
     )
     db.commit()
 

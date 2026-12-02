@@ -21,6 +21,8 @@ with app.app_context():
                          (email, name, generate_password_hash("ChangeMe!12345"), role, secret)).lastrowid
         if role == "faculty":
             db.execute("INSERT INTO faculty_profiles (user_id, highest_degree) VALUES (?, 'Masteral')", (uid,))
+        elif role == "dept_chair":
+            db.execute("INSERT INTO faculty_profiles (user_id) VALUES (?)", (uid,))
         print(f"  {role:10} {email}  TOTP secret: {secret}")
     # Main categories -> subcategories (interview 9/11); names are placeholders to be confirmed with the Chair.
     for main, subs in {"Syllabi": ["Major Courses", "General Education"], "Examination Collections": [],

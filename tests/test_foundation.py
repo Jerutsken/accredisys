@@ -21,7 +21,7 @@ class Base(unittest.TestCase):
                 s = new_totp_secret(); self.secrets[email] = s
                 uid = db.execute("INSERT INTO users (email, full_name, password_hash, role, totp_secret) VALUES (?,?,?,?,?)",
                                  (email, email, generate_password_hash(PW), role, s)).lastrowid
-                if role == "faculty":
+                if role in ("faculty", "dept_chair"):
                     db.execute("INSERT INTO faculty_profiles (user_id) VALUES (?)", (uid,))
             db.execute("INSERT INTO categories (name) VALUES ('Syllabi')")
             db.execute("INSERT INTO accreditation_bodies (name) VALUES ('PAASCU')")
@@ -404,6 +404,18 @@ class WorkflowTests(Base):
             403,
         )
 
+    def test_chair_can_edit_own_teaching_information(self):
+        chair = self.login("chair@t")
+        profile = chair.get("/api/faculty/me").get_json()["profile"]
+        response = self.put(
+            chair,
+            f"/api/faculty/{profile['id']}/profile",
+            data={"full_name": "Chair Updated", "faculty_status": "Full-time"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chair.get("/api/faculty/me").get_json()["profile"]["full_name"], "Chair Updated")
+        self.assertEqual(len(chair.get("/api/faculty").get_json()), 2)
+
     def test_revision_requests_include_document_title(self):
         f, ch = self.login("f1@t"), self.login("chair@t")
         did = self.upload(f, "Named syllabus").get_json()["document_id"]
@@ -594,8 +606,10 @@ class WorkflowTests(Base):
     def test_faculty_privacy(self):  # BR-7
         f1 = self.login("f1@t")
         self.assertEqual(f1.get("/api/faculty").status_code, 403)               # no directory listing
-        self.assertEqual(f1.get("/api/faculty/1").status_code, 200)
-        self.assertEqual(f1.get("/api/faculty/2").status_code, 403)
+        own_profile_id = f1.get("/api/faculty/me").get_json()["profile"]["id"]
+        other_profile_id = self.login("f2@t").get("/api/faculty/me").get_json()["profile"]["id"]
+        self.assertEqual(f1.get(f"/api/faculty/{own_profile_id}").status_code, 200)
+        self.assertEqual(f1.get(f"/api/faculty/{other_profile_id}").status_code, 403)
 
     def test_backup_and_restore(self):  # BR-8, FR-11
         f, ch = self.login("f1@t"), self.login("chair@t")

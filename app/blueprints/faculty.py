@@ -29,12 +29,13 @@ def _check_access(profile_id):
 def list_all():
     rows = get_db().execute(
         "SELECT p.id, u.full_name, p.faculty_status, p.highest_degree, p.specialization "
-        "FROM faculty_profiles p JOIN users u ON u.id=p.user_id WHERE u.is_active=1 ORDER BY u.full_name").fetchall()
+        "FROM faculty_profiles p JOIN users u ON u.id=p.user_id "
+        "WHERE u.is_active=1 AND u.role='faculty' ORDER BY u.full_name").fetchall()
     return jsonify([dict(r) for r in rows])
 
 
 @bp.get("/me")
-@permission_required("faculty.view_own")
+@permission_required("dashboard.view")
 def mine():
     pid = _own_profile_id() or abort(404)
     return one(pid)

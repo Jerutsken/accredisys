@@ -59,7 +59,7 @@ const SCREENS = {
   home: ["Home", ["dept_chair", "faculty"]],
   repository: ["Evidence Repository", ["dept_chair", "faculty", "external_evaluator"]],
   requirements: ["Requirements", ["dept_chair", "faculty"]],
-  faculty: ["Faculty/Teaching Information", ["dept_chair", "faculty"]],
+  faculty: ["Faculty/Teaching Information", ["dept_chair"]],
   profile: ["Profile", ["dept_chair", "faculty"]],
   access: ["Access Requests", ["external_evaluator"], true],
   admin: ["Administration", ["dept_chair"]],
@@ -462,7 +462,7 @@ const facultySummary = d => {
     <dt>Highest degree</dt><dd>${esc(p.highest_degree || "—")}</dd><dt>Specialization</dt><dd>${esc(p.specialization || "—")}</dd>
     </dl></div></section>
     <section class="panel"><h3>Faculty records</h3><p class="muted">${esc(p.faculty_status)} · ${esc(p.highest_degree || "degree not set")} ${p.specialization ? "· " + esc(p.specialization) : ""}</p>
-    ${table(["Kind", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}</section>`;
+    ${table(["Type", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}</section>`;
 };
 
 VIEWS.faculty = async el => {   // 3.1 #7
@@ -494,9 +494,9 @@ VIEWS.profile = async el => {
       <button type="button" disabled>Reset password</button></form></section>
     <section class="panel"><h3>Google Authenticator</h3><p class="muted">Authenticator management is not available here yet. Your existing sign-in verification remains unchanged.</p>
       <button type="button" disabled>Set up Google Authenticator</button></section>
-    ${me.role === "faculty" ? `<div id="profile-faculty"></div>` : ""}`;
+    ${["faculty", "dept_chair"].includes(me.role) ? `<div id="profile-faculty"></div>` : ""}`;
 
-  if (me.role !== "faculty") return;
+  if (!["faculty", "dept_chair"].includes(me.role)) return;
   const d = await api("/api/faculty/me"), p = d.profile;
   const selectedCourses = new Set(d.courses.map(c => String(c.id)));
   $("#profile-faculty").innerHTML = `<form id="faculty-profile-form" class="panel faculty-profile-form" enctype="multipart/form-data">
@@ -517,8 +517,8 @@ VIEWS.profile = async el => {
         </div>
       </fieldset>
     </div><button type="submit">Save information</button></form>
-    <section class="panel"><h3>Faculty records</h3>${table(["Kind", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}
-    <form id="faculty-record-form"><h3>Add record</h3><div class="row"><label>Kind<select name="kind"><option>education</option><option>credential</option><option>award</option><option>research</option><option>activity</option></select></label>
+    <section class="panel"><h3>Faculty records</h3>${table(["Type", "Title", "Detail", "Year", "Scope"], d.records.map(r => `<tr><td>${esc(r.kind)}</td><td>${esc(r.title)}</td><td>${esc(r.detail || "")}</td><td>${esc(r.year || "")}</td><td>${esc(r.scope)}</td></tr>`))}
+    <form id="faculty-record-form"><h3>Add record</h3><div class="row"><label>Type<select name="kind"><option>education</option><option>credential</option><option>award</option><option>research</option><option>activity</option></select></label>
     <label>Title<input name="title" required></label><label>Detail<input name="detail"></label><label>Year<input name="year" type="number" min="1950" max="2100"></label>
     <label>Scope<select name="scope"><option>local</option><option>international</option></select></label><button>Add</button></div></form></section>`;
   $("#faculty-profile-form").onsubmit = run(async e => {
