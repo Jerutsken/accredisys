@@ -27,6 +27,8 @@ button.sec{background:var(--brand2);color:var(--text)}button.link{background:non
 .button-link{display:inline-block;padding:4px 12px;border-radius:20px;background:var(--brand2);color:var(--text);font-size:13px;font-weight:500;text-decoration:none;white-space:nowrap}.button-link:hover{filter:brightness(1.1)}
 .ib{width:36px;height:36px;padding:0;border-radius:50%;background:none;color:var(--muted);font-size:16px}.ib:hover{background:var(--hover);filter:none}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1 1 150px}.row>button{flex:0 0 auto}
+.requirement-actions{display:flex;align-items:center;gap:6px;width:100%;white-space:nowrap}.requirement-delete{margin-left:auto}
+.backup-create{margin-bottom:12px}
 .tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;font-weight:500;color:var(--muted)}tbody tr:hover{background:var(--hover)}
 .badge{display:inline-block;padding:2px 10px;border-radius:8px;font-size:12px;background:var(--brand2);color:var(--text);white-space:nowrap}
 .b-ok{color:var(--ok)}.b-warn{color:var(--warn)}.b-bad{color:var(--bad)}

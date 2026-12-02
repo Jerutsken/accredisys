@@ -464,6 +464,25 @@ class WorkflowTests(Base):
         self.post(ch, "/api/versions/1/approve")
         self.assertEqual(ch.get("/api/requirements").get_json()[0]["status"], "Completed")
 
+    def test_chair_can_delete_requirement_without_deleting_linked_document(self):
+        f, ch = self.login("f1@t"), self.login("chair@t")
+        did = self.upload(f).get_json()["document_id"]
+        self.post(f, "/api/requirements/1/evidence", json={"document_id": did})
+
+        denied = f.delete("/api/requirements/1", headers={"X-CSRF-Token": f.csrf})
+        self.assertEqual(denied.status_code, 403)
+
+        deleted = ch.delete("/api/requirements/1", headers={"X-CSRF-Token": ch.csrf})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(ch.get("/api/requirements").get_json(), [])
+        self.assertEqual(ch.get(f"/api/documents?q=Syllabus").get_json()[0]["id"], did)
+        with self.app.app_context():
+            db = get_db()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM requirement_evidence").fetchone()[0], 0)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE action='requirement.delete' AND entity_id=1"
+            ).fetchone()[0], 1)
+
     def test_requirement_evidence_can_be_replaced_and_removed(self):
         f1, f2 = self.login("f1@t"), self.login("f2@t")
         original = self.upload(f1, "Original evidence").get_json()["document_id"]
@@ -504,6 +523,50 @@ class WorkflowTests(Base):
             db = get_db(); db.execute("INSERT INTO access_requests (evaluator_id, document_id, status) VALUES (4,?, 'Approved')", (did,)); db.commit()
         self.assertEqual(len(ev.get("/api/documents").get_json()), 1)
         self.assertEqual(self.post(ev, "/api/documents", data={}).status_code, 403)
+
+    def test_evaluator_catalog_only_lists_approved_accreditation_evidence(self):
+        f, ch, ev = self.login("f1@t"), self.login("chair@t"), self.login("ev@t")
+        root_doc = self.upload(f, "Accreditation evidence root").get_json()
+        area_doc = self.upload(f, "Accreditation evidence area").get_json()
+        other_doc = self.upload(f, "Other category").get_json()
+        pending_doc = self.upload(f, "Pending accreditation evidence").get_json()
+        with self.app.app_context():
+            db = get_db()
+            root_id = db.execute(
+                "INSERT INTO categories (name) VALUES ('Accreditation Evidence')"
+            ).lastrowid
+            area_id = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Area I', ?)", (root_id,)
+            ).lastrowid
+            db.execute("UPDATE documents SET category_id=? WHERE id=?", (root_id, root_doc["document_id"]))
+            db.execute("UPDATE documents SET category_id=? WHERE id=?", (area_id, area_doc["document_id"]))
+            db.execute("UPDATE documents SET category_id=? WHERE id=?", (area_id, pending_doc["document_id"]))
+            db.commit()
+
+        self.post(ch, f"/api/versions/{root_doc['version_id']}/approve")
+        self.post(ch, f"/api/versions/{area_doc['version_id']}/approve")
+        self.post(ch, f"/api/versions/{other_doc['version_id']}/approve")
+
+        catalog = ev.get("/api/access-requests/catalog").get_json()
+        self.assertEqual({doc["id"] for doc in catalog},
+                         {root_doc["document_id"], area_doc["document_id"]})
+        self.assertTrue(all(doc["document_type"] == "syllabus" and "course" in doc for doc in catalog))
+        self.assertEqual(
+            self.post(ev, "/api/access-requests", json={"document_id": root_doc["document_id"]}).status_code,
+            201,
+        )
+        self.assertEqual(
+            ev.get("/api/access-requests").get_json()[0]["document_id"],
+            root_doc["document_id"],
+        )
+        self.assertEqual(
+            self.post(ev, "/api/access-requests", json={"document_id": other_doc["document_id"]}).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.post(ev, "/api/access-requests", json={"document_id": pending_doc["document_id"]}).status_code,
+            404,
+        )
 
     def test_deactivation_revokes_access_immediately(self):  # BR-2
         ch, f = self.login("chair@t"), self.login("f1@t")

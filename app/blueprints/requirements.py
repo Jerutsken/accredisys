@@ -33,6 +33,28 @@ def create():  # requirements change as standards are updated (Mother Nature: ch
     return jsonify(id=rid), 201
 
 
+@bp.delete("/<int:rid>")
+@permission_required("requirements.manage")
+def delete(rid):
+    db = get_db()
+    requirement = db.execute(
+        "SELECT r.code, r.description, b.name AS body FROM requirements r "
+        "JOIN accreditation_bodies b ON b.id=r.body_id WHERE r.id=?", (rid,)).fetchone()
+    if not requirement:
+        abort(404)
+    links_removed = db.execute(
+        "DELETE FROM requirement_evidence WHERE requirement_id=?", (rid,)).rowcount
+    db.execute("DELETE FROM requirements WHERE id=?", (rid,))
+    audit("requirement.delete", "requirement", rid, {
+        "body": requirement["body"],
+        "code": requirement["code"],
+        "description": requirement["description"],
+        "evidence_links_removed": links_removed,
+    })
+    db.commit()
+    return jsonify(ok=True)
+
+
 @bp.post("/<int:rid>/evidence")
 @permission_required("requirements.view")
 def link(rid):  # FR-06.2: "authorized users" link evidence they own (Chair: any)

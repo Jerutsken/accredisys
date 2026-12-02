@@ -59,10 +59,8 @@ const SCREENS = {
   home: ["Home", ["dept_chair", "faculty"]],
   repository: ["Evidence Repository", ["dept_chair", "faculty", "external_evaluator"]],
   requirements: ["Requirements", ["dept_chair", "faculty"]],
-  dashboard: ["Compliance Dashboard", ["dept_chair", "faculty"]],
   faculty: ["Faculty/Teaching Information", ["dept_chair", "faculty"]],
-  certifications: ["Certification Repository", ["dept_chair", "faculty"]],
-  profile: ["Profile", ["dept_chair", "faculty", "external_evaluator"]],
+  profile: ["Profile", ["dept_chair", "faculty"]],
   access: ["Access Requests", ["external_evaluator"]],
   admin: ["Administration", ["dept_chair"]],
   view: ["Document Viewer", ["dept_chair", "faculty", "external_evaluator"], true],
@@ -70,10 +68,8 @@ const SCREENS = {
 const ICONS = {
   home: "home",
   repository: "evidence-repository",
-  certifications: "certification-repository",
   requirements: "requirements",
   faculty: "faculty-information",
-  dashboard: "compliance-dashboard",
   profile: "faculty-information",
   access: "evidence-repository",
   admin: "administration",
@@ -94,6 +90,7 @@ async function route() {
   if (!me) return;
   document.body.classList.remove("navopen");
   let [k, arg] = location.hash.slice(1).split("/");
+  if (k === "dashboard") { k = "home"; history.replaceState(null, "", "#home"); }
   if (k === "upload" && ["dept_chair", "faculty"].includes(me.role)) [k, arg] = ["repository", "upload"];
   if (!SCREENS[k] || !SCREENS[k][1].includes(me.role)) k = me.role === "external_evaluator" ? "repository" : "home";
   if (k === "repository" && arg === "upload") history.replaceState(null, "", "#repository");
@@ -110,11 +107,15 @@ const chair = () => me.role === "dept_chair";
 
 VIEWS.home = async el => {   // 3.1 #2
   const [d, rr] = await Promise.all([api("/api/dashboard"), api("/api/revision-requests")]);
+  const s = d.requirements, max = Math.max(1, ...d.stats.map(x => x.value));
   el.innerHTML = `<h2>Welcome, ${esc(me.name)}</h2>
-  <div class="grid"><div class="card stat"><b>${d.documents}</b>Documents</div><div class="card stat"><b>${d.completion_pct}%</b>Requirements completed</div>
-  <div class="card stat"><b>${d.review_queue}</b>Awaiting review</div><div class="card stat"><b>${rr.length}</b>Updates needing attention</div></div>
+  <div class="grid"><div class="card stat"><b>${d.documents}</b>Documents</div>${["Completed", "In Progress", "Missing Evidence"].map(k => `<div class="card stat"><b class="${statusCls(k)}">${s[k] || 0}</b>${k}</div>`).join("")}<div class="card stat"><b>${d.review_queue}</b>Pending review</div><div class="card stat"><b>${rr.length}</b>Updates needing attention</div></div>
   <div class="panel"><h3>Updates needing your attention</h3>${rr.length ? table(["Document", "Message"], rr.map(r => `<tr><td><a href="#repository" data-attention-doc="${r.document_id}">${esc(r.document_title)}</a></td><td>${esc(r.message)}</td></tr>`)) : "<p class='muted'>No pending correction requests.</p>"}</div>
-  <div class="panel"><h3>Quick links</h3><div class="row"><button onclick="location.hash='repository'">Search documents</button><button onclick="location.hash='repository/upload'">Upload a document</button><button onclick="location.hash='requirements'">View requirements</button></div></div>`;
+  <div class="panel"><h3>Overall requirement completion — ${d.completion_pct}%</h3><div class="bar"><i style="width:${d.completion_pct}%"></i></div></div>
+  <div class="panel"><h3>Departmental statistics</h3>${d.stats.length ? `<div class="chart" style="margin-bottom:28px">${d.stats.map(x => `<div style="height:${100 * x.value / max}%" title="${x.value}"><small>${esc(x.school_year)}<br>${esc(x.metric)}<br>${x.value}</small></div>`).join("")}</div>` : "<p class='muted'>No statistics recorded yet.</p>"}</div>
+  ${chair() ? `<div class="panel"><h3>Report</h3><div class="row"><label>Course<select id="rc">${opts(meta.courses, "id", "code", "All")}</select></label><label>Semester<select id="rs"><option value="">All</option><option>1st</option><option>2nd</option><option>Summer</option></select></label><button id="dl">Download CSV report</button></div></div>` : ""}
+  `;
+  if ($("#dl")) $("#dl").onclick = () => { const p = new URLSearchParams({ course_id: $("#rc").value, semester: $("#rs").value }); [...p.keys()].forEach(k => !p.get(k) && p.delete(k)); location.href = "/api/dashboard/report.csv?" + p; };
   el.querySelectorAll("[data-attention-doc]").forEach(link => link.onclick = e => {
     e.preventDefault();
     searchQ = "";
@@ -250,9 +251,67 @@ function openUploadDialog(afterUpload) {
 }
 
 VIEWS.repository = async (el, arg) => {   // 3.1 #3
+  if (me.role === "external_evaluator") {
+    const [docs, requests] = await Promise.all([
+      api("/api/access-requests/catalog"),
+      api("/api/access-requests"),
+    ]);
+    const requestStatuses = new Map(requests.map(r => [String(r.document_id), r.status]));
+    const filterSelect = (name, label, key) => {
+      const values = [...new Set(docs.map(d => d[key]).filter(Boolean))].sort();
+      return `<select name="${name}" class="chip" aria-label="Filter by ${label}"><option value="">All ${label}</option>${values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("")}</select>`;
+    };
+    el.innerHTML = `<div class="bar2"><h2>Evidence Repository</h2></div>
+      <p class="muted">Only currently approved Accreditation Evidence is listed. The Department Chair must approve your request before you can open a document.</p>
+      <form id="evaluator-search" class="search repository-search"><input id="evaluator-query" placeholder="Search accreditation evidence" aria-label="Search accreditation evidence"><button type="submit">Search</button></form>
+      <form id="evaluator-filters" class="chips" aria-label="Filter accreditation evidence">
+        ${filterSelect("course", "courses", "course")}${filterSelect("school_year", "school years", "school_year")}${filterSelect("semester", "semesters", "semester")}${filterSelect("document_type", "types", "document_type")}
+        <button type="reset" class="link">Clear filters</button>
+      </form>
+      <p id="evaluator-count" class="muted" role="status" aria-live="polite"></p><div id="evaluator-docs"></div>`;
+    const draw = () => {
+      const query = $("#evaluator-query", el).value.trim().toLowerCase();
+      const filters = Object.fromEntries(new FormData($("#evaluator-filters", el)));
+      const filtered = docs.filter(d =>
+        (!query || [d.title, d.category, d.course, d.document_type, d.school_year, d.semester]
+          .join(" ").toLowerCase().includes(query))
+        && (!filters.course || d.course === filters.course)
+        && (!filters.school_year || d.school_year === filters.school_year)
+        && (!filters.semester || d.semester === filters.semester)
+        && (!filters.document_type || d.document_type === filters.document_type));
+      $("#evaluator-count", el).textContent = `${filtered.length} ${filtered.length === 1 ? "document" : "documents"} shown`;
+      $("#evaluator-docs", el).innerHTML = table(
+        ["Name", "Category", "Course", "School Year / Semester", "Type", ""],
+        filtered.map(d => `<tr><td>${esc(d.title)}</td><td>${esc(d.category)}</td><td>${esc(d.course || "—")}</td><td>${esc(d.school_year)} · ${esc(d.semester)}</td><td>${esc(d.document_type)}</td><td>${requestStatuses.has(String(d.id)) ? badge(requestStatuses.get(String(d.id))) : `<button class="sm" type="button" data-q="${d.id}">Request Access</button>`}</td></tr>`),
+      );
+      $("#evaluator-docs", el).querySelectorAll("[data-q]").forEach(b => b.onclick = run(async () => {
+        b.disabled = true;
+        b.textContent = "Submitting…";
+        try {
+          await api("/api/access-requests", { json: { document_id: b.dataset.q } });
+          requestStatuses.set(String(b.dataset.q), "Pending");
+          b.parentElement.innerHTML = badge("Pending");
+          toast("Access request submitted.");
+        } catch (error) {
+          b.disabled = false;
+          b.textContent = "Request Access";
+          throw error;
+        }
+      }));
+    };
+    $("#evaluator-search", el).onsubmit = e => { e.preventDefault(); draw(); };
+    $("#evaluator-query", el).oninput = draw;
+    const filters = $("#evaluator-filters", el);
+    filters.onchange = draw;
+    filters.onreset = () => {
+      $("#evaluator-query", el).value = "";
+      setTimeout(draw);
+    };
+    draw();
+    return;
+  }
   const sel = (n, label, inner) => `<select name="${n}" class="chip"><option value="">${label}</option>${inner}</select>`;
   el.innerHTML = `<div class="bar2"><h2>Evidence Repository</h2></div>
-  ${me.role === "external_evaluator" ? `<p class="muted">Read-only view: only documents approved for your access are listed.</p>` : ""}
   <form id="repository-search" class="search repository-search"><input id="gsearch" value="${esc(searchQ)}" placeholder="Search in repository" aria-label="Search documents"><button type="submit">Search</button></form>
   <form id="flt" class="chips"><input type="hidden" name="q" value="${esc(searchQ)}">
     ${sel("category_id", "Category", opts(meta.categories, "id", "name"))}${sel("course_id", "Course", opts(meta.courses, "id", "code"))}
@@ -335,8 +394,14 @@ VIEWS.certifications = async el => {
 
 VIEWS.requirements = async el => {   // 3.1 #6
   const rows = await api("/api/requirements");
-  el.innerHTML = `<h2>Accreditation Requirement Tracking</h2><div class="panel">${table(["Body", "Code", "Requirement", "Status", "Evidence", ""], rows.map(r => `<tr><td>${esc(r.body)}</td><td>${esc(r.code)}</td><td>${esc(r.description)}</td><td>${badge(r.status)}</td><td>${r.evidence_count}</td><td><button class="sm sec" data-e="${r.id}">Manage evidence</button> <button class="sm sec" data-l="${r.id}">Link evidence</button></td></tr>`))}</div>
+  el.innerHTML = `<h2>Accreditation Requirement Tracking</h2><div class="panel">${table(["Body", "Code", "Requirement", "Status", "Evidence", ""], rows.map(r => `<tr><td>${esc(r.body)}</td><td>${esc(r.code)}</td><td>${esc(r.description)}</td><td>${badge(r.status)}</td><td>${r.evidence_count}</td><td><div class="requirement-actions"><button class="sm sec" data-e="${r.id}">Manage evidence</button><button class="sm sec" data-l="${r.id}">Link evidence</button>${chair() ? `<button class="sm bad requirement-delete" data-dr="${r.id}">Delete</button>` : ""}</div></td></tr>`))}</div>
   ${chair() ? `<form id="nr" class="panel"><h3>Add requirement</h3><div class="row"><label>Accrediting body<input name="body" required placeholder="PAASCU"></label><label>Code<input name="code" required></label><label>Description<input name="description" required></label><button>Add</button></div></form>` : ""}`;
+  el.querySelectorAll("[data-dr]").forEach(b => b.onclick = run(async () => {
+    if (!confirm("Delete this requirement? Any linked evidence will be unlinked, but the documents will remain in the repository.")) return;
+    await api(`/api/requirements/${b.dataset.dr}`, { method: "DELETE" });
+    toast("Requirement deleted.");
+    route();
+  }));
   el.querySelectorAll("[data-e]").forEach(b => b.onclick = run(async () => {
     const rid = b.dataset.e;
     const linked = await api(`/api/requirements/${rid}/evidence`);
@@ -458,21 +523,10 @@ VIEWS.profile = async el => {
   });
 };
 
-VIEWS.dashboard = async el => {   // 3.1 #8
-  const d = await api("/api/dashboard"), s = d.requirements, max = Math.max(1, ...d.stats.map(x => x.value));
-  el.innerHTML = `<h2>Compliance Dashboard</h2><div class="grid">${["Completed", "In Progress", "Missing Evidence"].map(k => `<div class="card stat"><b class="${statusCls(k)}">${s[k] || 0}</b>${k}</div>`).join("")}<div class="card stat"><b>${d.review_queue}</b>Pending review</div></div>
-  <div class="panel"><h3>Overall requirement completion — ${d.completion_pct}%</h3><div class="bar"><i style="width:${d.completion_pct}%"></i></div></div>
-  <div class="panel"><h3>Departmental statistics</h3>${d.stats.length ? `<div class="chart" style="margin-bottom:28px">${d.stats.map(x => `<div style="height:${100 * x.value / max}%" title="${x.value}"><small>${esc(x.school_year)}<br>${esc(x.metric)}<br>${x.value}</small></div>`).join("")}</div>` : "<p class='muted'>No statistics recorded yet.</p>"}</div>
-  ${chair() ? `<div class="panel"><h3>Report</h3><div class="row"><label>Course<select id="rc">${opts(meta.courses, "id", "code", "All")}</select></label><label>Semester<select id="rs"><option value="">All</option><option>1st</option><option>2nd</option><option>Summer</option></select></label><button id="dl">Download CSV report</button></div></div>` : ""}`;
-  if ($("#dl")) $("#dl").onclick = () => { const p = new URLSearchParams({ course_id: $("#rc").value, semester: $("#rs").value }); [...p.keys()].forEach(k => !p.get(k) && p.delete(k)); location.href = "/api/dashboard/report.csv?" + p; };
-};
-
 VIEWS.access = async el => {   // evaluator (BR-10)
-  const [cat, mine] = await Promise.all([api("/api/access-requests/catalog"), api("/api/access-requests")]);
-  el.innerHTML = `<h2>Request Access to Evidence</h2><p class="muted">Your account is temporary and read-only. The Department Chair decides each request.</p>
-  <div class="panel">${table(["Document", "Category", "Year", ""], cat.map(d => `<tr><td>${esc(d.title)}</td><td>${esc(d.category)}</td><td>${esc(d.school_year)} ${esc(d.semester)}</td><td><button class="sm" data-q="${d.id}">Request access</button></td></tr>`))}</div>
-  <div class="panel"><h3>My requests</h3>${table(["Document", "Status"], mine.map(r => `<tr><td>${esc(r.title)}</td><td>${badge(r.status)}</td></tr>`))}</div>`;
-  el.querySelectorAll("[data-q]").forEach(b => b.onclick = run(async () => { await api("/api/access-requests", { json: { document_id: b.dataset.q } }); toast("Request submitted."); route(); }));
+  const mine = await api("/api/access-requests");
+  el.innerHTML = `<h2>Access Requests</h2><p class="muted">Track your requests here. The Department Chair decides whether to grant access.</p>
+  <div class="panel">${table(["Document", "Status"], mine.map(r => `<tr><td>${esc(r.title)}</td><td>${badge(r.status)}</td></tr>`))}</div>`;
 };
 
 VIEWS.admin = async el => {   // 3.1 #9
@@ -483,7 +537,7 @@ VIEWS.admin = async el => {   // 3.1 #9
   <label>Temporary password (10+ chars)<input name="password" type="password" minlength="10" required></label>
   <label>Role<select name="role"><option value="faculty">Faculty</option><option value="dept_chair">Department Chair</option><option value="external_evaluator">External evaluator (temporary)</option></select></label><button>Create</button></div></form></div>
   <div class="panel"><h3>Evaluator access requests</h3>${table(["Evaluator", "Document", "Status", ""], ar.map(r => `<tr><td>${esc(r.evaluator)}</td><td>${esc(r.title)}</td><td>${badge(r.status)}</td><td>${r.status === "Pending" ? `<button class="sm" data-a="${r.id}|Approved">Approve</button> <button class="sm bad" data-a="${r.id}|Denied">Deny</button>` : ""}</td></tr>`))}</div>
-  <div class="panel"><h3>Backup and recovery</h3><button id="bk">Back up now</button>${table(["#", "Created", "Kind", ""], bk.map(b => `<tr><td>${b.id}</td><td>${esc(b.created_at)}</td><td>${esc(b.kind)}</td><td><button class="sm sec" data-rs="${b.id}">Restore</button></td></tr>`))}</div>`;
+  <div class="panel"><h3>Backup and recovery</h3><button id="bk" class="backup-create">Back up now</button>${table(["#", "Created", "Kind", ""], bk.map(b => `<tr><td>${b.id}</td><td>${esc(b.created_at)}</td><td>${esc(b.kind)}</td><td><button class="sm sec" data-rs="${b.id}">Restore</button></td></tr>`))}</div>`;
   el.querySelectorAll("[data-d]").forEach(b => b.onclick = run(async () => { if (!confirm("Deactivate this account? Access is revoked immediately.")) return; await api(`/api/admin/users/${b.dataset.d}/deactivate`, { method: "POST" }); route(); }));
   el.querySelectorAll("[data-a]").forEach(b => b.onclick = run(async () => { const [id, status] = b.dataset.a.split("|"); await api(`/api/admin/access-requests/${id}/decide`, { json: { status } }); route(); }));
   $("#bk", el).onclick = run(async () => { await api("/api/admin/backups", { method: "POST" }); toast("Backup created."); route(); });
