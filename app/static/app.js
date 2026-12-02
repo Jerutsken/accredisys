@@ -20,8 +20,8 @@ const statusCls = s => ({ "Current Approved Version": "b-ok", "Completed": "b-ok
 const badge = s => `<span class="badge ${statusCls(s)}">${esc(s || "—")}</span>`;
 const opts = (rows, val, lbl, all) => (all ? `<option value="">${all}</option>` : "") + rows.map(r => `<option value="${esc(r[val])}">${esc(typeof lbl === "function" ? lbl(r) : r[lbl])}</option>`).join("");
 const table = (heads, rows) => `<div class="tablewrap"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${heads.length}" class="muted">Nothing to show.</td></tr>`}</tbody></table></div>`;
-function modal(html, onSubmit) {
-  const d = $("#dlg"); d.className = ""; d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:12px"><button class="sec" value="x" formnovalidate>Close</button>${onSubmit ? "<button value='ok'>Submit</button>" : ""}</div></form>`;
+function modal(html, onSubmit, submitLabel = "Submit") {
+  const d = $("#dlg"); d.className = ""; d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:12px"><button class="sec" value="x" formnovalidate>Close</button>${onSubmit ? `<button value="ok">${esc(submitLabel)}</button>` : ""}</div></form>`;
   d.onclose = null; d.showModal();
   if (onSubmit) d.querySelector("form").onsubmit = e => { e.preventDefault(); if (e.submitter?.value === "x") return d.close(); run(async () => { await onSubmit(Object.fromEntries(new FormData(e.target))); d.close(); })(); };
   return d;
@@ -139,9 +139,12 @@ async function docsTable(el, target) {
   }
   const pending = d => d.latest_status === "Pending Review";
   const statusTag = d => chair() && pending(d)
-    ? `<select class="chip status-edit" data-status="${d.latest_version_id}" aria-label="Change document status"><option value="Current Approved Version">approved</option><option value="Pending Review" selected>Pending Approval</option><option value="Requires Revision">rejected</option></select>`
+    ? `<select class="chip status-edit" data-status="${d.latest_version_id}" aria-label="Change document status"><option value="Current Approved Version">Approved</option><option value="Pending Review" selected>Pending Approval</option><option value="Requires Revision">Rejected</option></select>`
     : badge(d.latest_status);
-  const acts = d => `${chair() && pending(d) ? `<button class="sm sec" type="button" data-sg="${d.latest_version_id}">+ Signatory</button>` : ""}<button class="sm" type="button" data-open="${d.can_update ? d.latest_version_id || "" : d.current_version_id || ""}">Open</button>${d.my_pending_signature ? `<button class="sm sec" type="button" data-sign="${d.latest_version_id}">Sign</button>` : ""}${d.can_update ? `<button class="sm sec" type="button" data-update="${d.id}">Replace file</button>` : ""}${chair() ? `<button class="sm" type="button" data-r="${d.id}">Request update</button>` : ""}`;
+  const signatoryAction = d => !chair() ? "" : pending(d)
+    ? `<button class="sm sec" type="button" data-sg="${d.latest_version_id}">+ Signatory</button>`
+    : `<button class="sm sec action-spacer" type="button" disabled aria-hidden="true">+ Signatory</button>`;
+  const acts = d => `${signatoryAction(d)}<button class="sm" type="button" data-open="${d.can_update ? d.latest_version_id || "" : d.current_version_id || ""}">Open</button>${d.my_pending_signature ? `<button class="sm sec" type="button" data-sign="${d.latest_version_id}">Sign</button>` : ""}${d.can_update ? `<button class="sm sec" type="button" data-update="${d.id}">Replace file</button>` : ""}${chair() ? `<button class="sm" type="button" data-r="${d.id}">Request update</button>` : ""}`;
   target.className = "files";
   target.innerHTML = !rows.length ? `<p class="muted empty">No documents match. Try clearing a filter.</p>`
     : `<div class="frow fhead"><span></span><span>Name</span><span>Category</span><span>Course</span><span>Year / Sem</span><span>Status</span><span></span></div>` +
@@ -158,18 +161,19 @@ async function docsTable(el, target) {
       select.value = "Pending Review";
       if (next === "Pending Review") return;
       if (next === "Current Approved Version") {
-        try {
-          await api(`/api/versions/${versionId}/approve`, { method: "POST" });
-          toast("Approved — now the current version.");
-          route();
-        } catch (error) { toast(error.message, true); }
+        modal(`<h3>Confirm approval</h3><p>Are you sure you want to approve this file? It will become the current approved version.</p>`,
+          async () => {
+            await api(`/api/versions/${versionId}/approve`, { method: "POST" });
+            toast("Approved — now the current version.");
+            route();
+          }, "Confirm approval");
       } else {
-        modal(`<h3>Reject document</h3><label>Revision remarks (required)<textarea name="remarks" required></textarea></label>`,
+        modal(`<h3>Confirm rejection</h3><p>Are you sure you want to reject this file and return it for revision?</p><label>Revision remarks (required)<textarea name="remarks" required></textarea></label>`,
           async values => {
             await api(`/api/versions/${versionId}/reject`, { json: values });
             toast("Returned to uploader.");
             route();
-          });
+          }, "Confirm rejection");
       }
     };
   });
