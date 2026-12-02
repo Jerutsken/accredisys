@@ -61,7 +61,7 @@ const SCREENS = {
   requirements: ["Requirements", ["dept_chair", "faculty"]],
   faculty: ["Faculty/Teaching Information", ["dept_chair", "faculty"]],
   profile: ["Profile", ["dept_chair", "faculty"]],
-  access: ["Access Requests", ["external_evaluator"]],
+  access: ["Access Requests", ["external_evaluator"], true],
   admin: ["Administration", ["dept_chair"]],
   view: ["Document Viewer", ["dept_chair", "faculty", "external_evaluator"], true],
 };
