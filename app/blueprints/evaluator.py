@@ -7,8 +7,8 @@ bp = Blueprint("evaluator", __name__, url_prefix="/api/access-requests")
 
 _EVIDENCE_CATEGORIES = """
 WITH RECURSIVE evidence_categories(id) AS (
-    SELECT id FROM categories WHERE name='Accreditation Evidence' AND parent_id IS NULL
-    UNION ALL
+    SELECT id FROM categories WHERE name='Accreditation Evidence' AND is_active=1
+    UNION
     SELECT c.id FROM categories c JOIN evidence_categories ec ON c.parent_id=ec.id
 )
 """
@@ -26,11 +26,17 @@ def catalog():
     rows = get_db().execute(
         _EVIDENCE_CATEGORIES +
         "SELECT d.id, d.title, d.school_year, d.semester, d.document_type, d.current_version_id, "
-        "c.name AS category, co.code AS course "
-        "FROM documents d JOIN categories c ON c.id=d.category_id "
+        "(SELECT group_concat(category_name, ', ') FROM ("
+        "SELECT DISTINCT c.name AS category_name FROM document_categories dc "
+        "JOIN categories c ON c.id=dc.category_id "
+        "WHERE dc.document_id=d.id AND c.is_active=1 ORDER BY c.id"
+        ")) AS category, co.code AS course "
+        "FROM documents d "
         "LEFT JOIN courses co ON co.id=d.course_id "
         "WHERE d.current_version_id IS NOT NULL "
-        "AND d.category_id IN (SELECT id FROM evidence_categories) ORDER BY d.title").fetchall()
+        "AND EXISTS (SELECT 1 FROM document_categories dc "
+        "WHERE dc.document_id=d.id AND dc.category_id IN (SELECT id FROM evidence_categories)) "
+        "ORDER BY d.title").fetchall()
     return jsonify([dict(r) for r in rows])
 
 
@@ -52,7 +58,10 @@ def create():
     if not db.execute(
             _EVIDENCE_CATEGORIES +
             "SELECT 1 FROM documents d WHERE d.id=? AND d.current_version_id IS NOT NULL "
-            "AND d.category_id IN (SELECT id FROM evidence_categories)", (doc,)).fetchone():
+            "AND EXISTS (SELECT 1 FROM document_categories dc "
+            "WHERE dc.document_id=d.id AND dc.category_id IN (SELECT id FROM evidence_categories))",
+            (doc,),
+    ).fetchone():
         abort(404)
     db.execute("INSERT OR IGNORE INTO access_requests (evaluator_id, document_id) VALUES (?,?)", (g.user["id"], doc))
     db.execute(

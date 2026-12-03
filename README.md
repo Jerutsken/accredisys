@@ -51,7 +51,7 @@ encryption at rest, password reset, hosting/deploy config.
 3. **Dashboard scope** — Chair asked for enrollee/graduate stats with graphs (Sept 11); only a `department_stats` table exists, no charts.
 4. **International opportunities** (internships, partnerships) — requested but excluded as "not yet a defined requirement".
 5. **Evaluator requests** — Chair wants email/letter; the system just records approvals.
-6. **Category tree** is a placeholder; the Chair asked for main categories + subcategories and will advise.
+6. **Category taxonomy** uses standalone Accreditation Evidence plus separate Course & Instruction, Faculty & Student Records, and Departmental groups. Documents can have multiple category tags; evaluators can request access to approved documents tagged Accreditation Evidence. Existing category assignments are migrated to the closest new tag at startup.
 7. **Data Privacy**: SRS "RA 10173" is the Data Privacy Act; BR-7 reads "restricted to *unauthorized* roles" (typo for *authorized*).
 8. Maintenance ownership after SE2 was raised by the Chair; SPMP assigns it to "existing departmental personnel" — get that confirmed.
 

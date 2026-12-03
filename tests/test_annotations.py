@@ -14,7 +14,7 @@ def blank_pdf(rotate=0):
 class AnnotationTests(Base):
     def make_doc(self, owner="f1@t", data=None, name="s.pdf"):
         f = self.login(owner)
-        r = self.post(f, "/api/documents", data={"title": "Syllabus", "category_id": 1, "school_year": "2026-2027", "semester": "1st",
+        r = self.post(f, "/api/documents", data={"title": "Syllabus", "category_id": self.category_id, "school_year": "2026-2027", "semester": "1st",
                       "document_type": "syllabus", "file": (io.BytesIO(data or blank_pdf()), name)}, content_type="multipart/form-data")
         return f, r.get_json()["document_id"], r.get_json()["version_id"]
 

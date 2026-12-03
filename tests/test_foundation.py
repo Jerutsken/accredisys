@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from werkzeug.security import generate_password_hash
 from app import create_app
-from app.db import init_db, get_db
+from app.db import init_db, get_db, migrate_category_taxonomy, migrate_document_categories
 from app.security import new_totp_secret, totp_now, _hotp
 
 PW = "ChangeMe!12345"
@@ -23,7 +23,13 @@ class Base(unittest.TestCase):
                                  (email, email, generate_password_hash(PW), role, s)).lastrowid
                 if role in ("faculty", "dept_chair"):
                     db.execute("INSERT INTO faculty_profiles (user_id) VALUES (?)", (uid,))
-            db.execute("INSERT INTO categories (name) VALUES ('Syllabi')")
+            self.category_ids = {
+                row["name"]: row["id"] for row in db.execute(
+                    "SELECT c.name, c.id FROM categories c WHERE c.is_active=1 "
+                    "AND NOT EXISTS (SELECT 1 FROM categories child WHERE child.parent_id=c.id AND child.is_active=1)"
+                ).fetchall()
+            }
+            self.category_id = self.category_ids["Course Syllabus"]
             db.execute("INSERT INTO accreditation_bodies (name) VALUES ('PAASCU')")
             db.execute("INSERT INTO requirements (body_id, code, description) VALUES (1,'A1','x')")
             db.commit()
@@ -44,8 +50,9 @@ class Base(unittest.TestCase):
         kw.setdefault("headers", {})["X-CSRF-Token"] = c.csrf
         return c.put(url, **kw)
 
-    def upload(self, c, title="Syllabus"):
-        return self.post(c, "/api/documents", data={"title": title, "category_id": 1, "school_year": "2026-2027", "semester": "1st",
+    def upload(self, c, title="Syllabus", category_ids=None):
+        selected_categories = category_ids or [self.category_id]
+        return self.post(c, "/api/documents", data={"title": title, "category_ids": [str(i) for i in selected_categories], "school_year": "2026-2027", "semester": "1st",
                                                     "document_type": "syllabus", "file": (io.BytesIO(b"%PDF-1.4 hi"), "s.pdf")},
                          content_type="multipart/form-data")
 
@@ -77,6 +84,248 @@ class SchemaMigrationTests(unittest.TestCase):
             self.assertTrue(get_db().execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='faculty_courses'"
             ).fetchone())
+
+    def test_existing_category_assignments_migrate_to_new_taxonomy(self):
+        tmp = tempfile.mkdtemp()
+        app = create_app({
+            "DATABASE": str(Path(tmp) / "legacy.sqlite"),
+            "UPLOAD_DIR": str(Path(tmp) / "uploads"),
+            "BACKUP_DIR": str(Path(tmp) / "backups"),
+        })
+        with app.app_context():
+            db = get_db()
+            user_id = db.execute(
+                "INSERT INTO users (email, full_name, password_hash, role, totp_secret) "
+                "VALUES ('legacy@t', 'Legacy User', 'hash', 'faculty', 'SECRET')"
+            ).lastrowid
+            old_parent = db.execute(
+                "INSERT INTO categories (name) VALUES ('Syllabi')"
+            ).lastrowid
+            old_category = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Major Courses', ?)",
+                (old_parent,),
+            ).lastrowid
+            syllabus_document_id = db.execute(
+                "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                "VALUES ('Legacy document', ?, '2026-2027', '1st', 'syllabus', ?)",
+                (old_category, user_id),
+            ).lastrowid
+            old_evidence = db.execute(
+                "INSERT INTO categories (name) VALUES ('Accreditation Evidence')"
+            ).lastrowid
+            old_area = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Area I', ?)",
+                (old_evidence,),
+            ).lastrowid
+            evidence_document_id = db.execute(
+                "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                "VALUES ('Legacy evidence', ?, '2026-2027', '1st', 'evidence', ?)",
+                (old_area, user_id),
+            ).lastrowid
+            db.commit()
+
+            migrate_document_categories()
+            migrate_category_taxonomy()
+
+            new_syllabus = db.execute(
+                "SELECT id FROM categories WHERE name='Course Syllabus' AND is_active=1"
+            ).fetchone()["id"]
+            new_evidence = db.execute(
+                "SELECT id FROM categories WHERE name='Accreditation Evidence' AND is_active=1"
+            ).fetchone()["id"]
+            assigned_syllabus = db.execute(
+                "SELECT category_id FROM document_categories WHERE document_id=?",
+                (syllabus_document_id,),
+            ).fetchall()
+            assigned_evidence = db.execute(
+                "SELECT category_id FROM document_categories WHERE document_id=?",
+                (evidence_document_id,),
+            ).fetchall()
+            self.assertEqual([row["category_id"] for row in assigned_syllabus], [new_syllabus])
+            self.assertEqual([row["category_id"] for row in assigned_evidence], [new_evidence])
+            self.assertEqual(
+                db.execute("SELECT category_id FROM documents WHERE id=?", (syllabus_document_id,)).fetchone()["category_id"],
+                new_syllabus,
+            )
+            self.assertEqual(
+                db.execute("SELECT is_active FROM categories WHERE id=?", (old_category,)).fetchone()["is_active"],
+                0,
+            )
+            self.assertEqual(
+                db.execute("SELECT is_active FROM categories WHERE id=?", (old_evidence,)).fetchone()["is_active"],
+                0,
+            )
+
+    def test_previous_compliance_group_is_removed_and_children_become_top_level(self):
+        tmp = tempfile.mkdtemp()
+        app = create_app({
+            "DATABASE": str(Path(tmp) / "previous.sqlite"),
+            "UPLOAD_DIR": str(Path(tmp) / "uploads"),
+            "BACKUP_DIR": str(Path(tmp) / "backups"),
+        })
+        with app.app_context():
+            db = get_db()
+            umbrella_id = db.execute(
+                "INSERT INTO categories (name) VALUES ('Compliance & Accreditation')"
+            ).lastrowid
+            old_course_group = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Course & Instruction', ?)",
+                (umbrella_id,),
+            ).lastrowid
+            old_syllabus = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Course Syllabus', ?)",
+                (old_course_group,),
+            ).lastrowid
+            old_evidence = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Accreditation Evidence', ?)",
+                (umbrella_id,),
+            ).lastrowid
+            old_area = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Area I', ?)",
+                (old_evidence,),
+            ).lastrowid
+            user_id = db.execute(
+                "INSERT INTO users (email, full_name, password_hash, role, totp_secret) "
+                "VALUES ('previous@t', 'Previous User', 'hash', 'faculty', 'SECRET')"
+            ).lastrowid
+            document_id = db.execute(
+                "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                "VALUES ('Previous evidence', ?, '2026-2027', '1st', 'evidence', ?)",
+                (old_area, user_id),
+            ).lastrowid
+            umbrella_document_id = db.execute(
+                "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                "VALUES ('Previous umbrella assignment', ?, '2026-2027', '1st', 'evidence', ?)",
+                (umbrella_id, user_id),
+            ).lastrowid
+            db.commit()
+
+            migrate_document_categories()
+            migrate_category_taxonomy()
+
+            categories = db.execute(
+                "SELECT id, name, parent_id, is_active FROM categories"
+            ).fetchall()
+            course_group = next(row for row in categories if row["name"] == "Course & Instruction" and row["is_active"])
+            syllabus = next(row for row in categories if row["name"] == "Course Syllabus" and row["is_active"])
+            evidence = next(row for row in categories if row["name"] == "Accreditation Evidence" and row["is_active"])
+            self.assertIsNone(course_group["parent_id"])
+            self.assertEqual(syllabus["parent_id"], course_group["id"])
+            self.assertIsNone(evidence["parent_id"])
+            self.assertEqual(
+                db.execute("SELECT is_active FROM categories WHERE id=?", (umbrella_id,)).fetchone()["is_active"],
+                0,
+            )
+            self.assertEqual(
+                db.execute("SELECT category_id FROM document_categories WHERE document_id=?", (document_id,))
+                .fetchone()["category_id"],
+                evidence["id"],
+            )
+            self.assertEqual(
+                db.execute("SELECT category_id FROM documents WHERE id=?", (document_id,)).fetchone()["category_id"],
+                evidence["id"],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT category_id FROM document_categories WHERE document_id=?",
+                    (umbrella_document_id,),
+                ).fetchone()["category_id"],
+                evidence["id"],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT category_id FROM documents WHERE id=?",
+                    (umbrella_document_id,),
+                ).fetchone()["category_id"],
+                evidence["id"],
+            )
+
+    def test_renamed_categories_migrate_and_awards_are_retired(self):
+        tmp = tempfile.mkdtemp()
+        app = create_app({
+            "DATABASE": str(Path(tmp) / "renamed.sqlite"),
+            "UPLOAD_DIR": str(Path(tmp) / "uploads"),
+            "BACKUP_DIR": str(Path(tmp) / "backups"),
+        })
+        renamed_categories = (
+            ("Faculty & Student Records", "Certificate / Training", "Certificate"),
+            ("Faculty & Student Records", "Extension / Community Activity", "Community Activity"),
+            ("Departmental", "Curriculum / Program Specification", "Curriculum"),
+            ("Departmental", "Departmental Report / Statistics", "Departmental Report"),
+            ("Departmental", "MOU / Industry Partnership", "Industry Partnership"),
+            ("Departmental", "Meeting Minutes / Policy", "Policy"),
+        )
+        with app.app_context():
+            db = get_db()
+            user_id = db.execute(
+                "INSERT INTO users (email, full_name, password_hash, role, totp_secret) "
+                "VALUES ('renamed@t', 'Renamed User', 'hash', 'faculty', 'SECRET')"
+            ).lastrowid
+            old_categories = {}
+            document_ids = {}
+            for index, (parent_name, old_name, new_name) in enumerate(renamed_categories):
+                parent_id = db.execute(
+                    "SELECT id FROM categories WHERE name=? AND is_active=1",
+                    (parent_name,),
+                ).fetchone()["id"]
+                old_id = db.execute(
+                    "INSERT INTO categories (name, parent_id) VALUES (?, ?)",
+                    (old_name, parent_id),
+                ).lastrowid
+                document_id = db.execute(
+                    "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                    "VALUES (?, ?, '2026-2027', '1st', 'test', ?)",
+                    (f"Legacy category {index}", old_id, user_id),
+                ).lastrowid
+                old_categories[new_name] = old_id
+                document_ids[new_name] = document_id
+
+            faculty_group_id = db.execute(
+                "SELECT id FROM categories WHERE name='Faculty & Student Records' AND is_active=1"
+            ).fetchone()["id"]
+            old_award_id = db.execute(
+                "INSERT INTO categories (name, parent_id) VALUES ('Award / Recognition', ?)",
+                (faculty_group_id,),
+            ).lastrowid
+            award_document_id = db.execute(
+                "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
+                "VALUES ('Legacy award', ?, '2026-2027', '1st', 'test', ?)",
+                (old_award_id, user_id),
+            ).lastrowid
+            db.commit()
+
+            migrate_document_categories()
+            migrate_category_taxonomy()
+
+            for _, _, new_name in renamed_categories:
+                new_id = db.execute(
+                    "SELECT id FROM categories WHERE name=? AND is_active=1",
+                    (new_name,),
+                ).fetchone()["id"]
+                self.assertEqual(
+                    db.execute(
+                        "SELECT category_id FROM document_categories WHERE document_id=?",
+                        (document_ids[new_name],),
+                    ).fetchone()["category_id"],
+                    new_id,
+                )
+                self.assertEqual(
+                    db.execute("SELECT is_active FROM categories WHERE id=?", (old_categories[new_name],))
+                    .fetchone()["is_active"],
+                    0,
+                )
+
+            self.assertEqual(
+                db.execute("SELECT is_active FROM categories WHERE id=?", (old_award_id,)).fetchone()["is_active"],
+                0,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT category_id FROM document_categories WHERE document_id=?",
+                    (award_document_id,),
+                ).fetchone()["category_id"],
+                old_award_id,
+            )
 
 
 class AuthTests(Base):
@@ -146,6 +395,32 @@ class WorkflowTests(Base):
             ).fetchone()["stored_path"]
             return Path(path)
 
+    def test_category_metadata_has_the_requested_grouped_items(self):
+        faculty = self.login("f1@t")
+        categories = faculty.get("/api/documents/meta").get_json()["categories"]
+        leaves = {category["name"] for category in categories if not category["has_children"]}
+        self.assertEqual(leaves, {
+            "Accreditation Evidence",
+            "Course Syllabus",
+            "Examination Collection",
+            "Class List",
+            "Grading Sheet",
+            "Instructional Material",
+            "Certificate",
+            "Professional License / Eligibility",
+            "Academic Transcript / Diploma",
+            "Research & Publication",
+            "Community Activity",
+            "Curriculum",
+            "Departmental Report",
+            "Industry Partnership",
+            "Policy",
+        })
+        self.assertNotIn("Compliance & Accreditation", {category["name"] for category in categories})
+        evidence = next(c for c in categories if c["name"] == "Accreditation Evidence")
+        self.assertIsNone(evidence["parent_id"])
+        self.assertTrue(next(c for c in categories if c["name"] == "Course & Instruction")["has_children"])
+
     def test_version_control_and_approval(self):  # BR-3, BR-4, BR-5
         f, ch = self.login("f1@t"), self.login("chair@t")
         did = self.upload(f).get_json()["document_id"]
@@ -184,6 +459,37 @@ class WorkflowTests(Base):
                 2,
             )
 
+    def test_upload_persists_multiple_categories_and_filters_by_any_tag(self):
+        faculty = self.login("f1@t")
+        selected = [self.category_ids["Course Syllabus"], self.category_ids["Class List"]]
+        first = self.upload(faculty, "Multi-tagged document", selected).get_json()
+        second = self.upload(faculty, "Multi-tagged document", list(reversed(selected))).get_json()
+
+        self.assertEqual(second["document_id"], first["document_id"])
+        self.assertTrue(second["matched_existing"])
+        self.assertEqual(second["version_no"], 2)
+        with self.app.app_context():
+            saved_ids = {
+                row["category_id"] for row in get_db().execute(
+                    "SELECT category_id FROM document_categories WHERE document_id=?",
+                    (first["document_id"],),
+                ).fetchall()
+            }
+            self.assertEqual(saved_ids, set(selected))
+        results = faculty.get(f"/api/documents?category_id={selected[1]}").get_json()
+        self.assertEqual([row["id"] for row in results], [first["document_id"]])
+        self.assertEqual(set(results[0]["category"].split(", ")), {"Course Syllabus", "Class List"})
+
+    def test_upload_rejects_category_group_as_a_tag(self):
+        faculty = self.login("f1@t")
+        with self.app.app_context():
+            group_id = get_db().execute(
+                "SELECT id FROM categories WHERE name='Course & Instruction' AND is_active=1"
+            ).fetchone()["id"]
+        response = self.upload(faculty, "Invalid category", [group_id])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("category", response.get_json()["error"].lower())
+
     def test_oversized_upload_returns_user_friendly_error(self):
         faculty = self.login("f1@t")
         self.app.config["MAX_CONTENT_LENGTH"] = 128
@@ -192,7 +498,7 @@ class WorkflowTests(Base):
             "/api/documents",
             data={
                 "title": "Large file",
-                "category_id": 1,
+                "category_ids": [str(self.category_id)],
                 "school_year": "2026-2027",
                 "semester": "1st",
                 "document_type": "syllabus",
@@ -215,7 +521,7 @@ class WorkflowTests(Base):
             "/api/documents",
             data={
                 "title": "Different semesters",
-                "category_id": 1,
+                "category_ids": [str(self.category_id)],
                 "school_year": "2026-2027",
                 "semester": "2nd",
                 "document_type": "syllabus",
@@ -233,9 +539,14 @@ class WorkflowTests(Base):
         first = self.upload(faculty, "Ambiguous syllabus").get_json()
         with self.app.app_context():
             db = get_db()
-            db.execute(
+            duplicate_id = db.execute(
                 "INSERT INTO documents (title, category_id, school_year, semester, document_type, owner_id) "
-                "VALUES ('Ambiguous syllabus', 1, '2026-2027', '1st', 'syllabus', 2)"
+                "VALUES ('Ambiguous syllabus', ?, '2026-2027', '1st', 'syllabus', 2)",
+                (self.category_id,),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO document_categories (document_id, category_id) VALUES (?,?)",
+                (duplicate_id, self.category_id),
             )
             db.commit()
 
@@ -563,15 +874,19 @@ class WorkflowTests(Base):
         pending_doc = self.upload(f, "Pending accreditation evidence").get_json()
         with self.app.app_context():
             db = get_db()
-            root_id = db.execute(
-                "INSERT INTO categories (name) VALUES ('Accreditation Evidence')"
-            ).lastrowid
-            area_id = db.execute(
-                "INSERT INTO categories (name, parent_id) VALUES ('Area I', ?)", (root_id,)
-            ).lastrowid
-            db.execute("UPDATE documents SET category_id=? WHERE id=?", (root_id, root_doc["document_id"]))
-            db.execute("UPDATE documents SET category_id=? WHERE id=?", (area_id, area_doc["document_id"]))
-            db.execute("UPDATE documents SET category_id=? WHERE id=?", (area_id, pending_doc["document_id"]))
+            evidence_id = self.category_ids["Accreditation Evidence"]
+            course_id = self.category_ids["Course Syllabus"]
+            for doc_id, category_ids in (
+                (root_doc["document_id"], [evidence_id, course_id]),
+                (area_doc["document_id"], [evidence_id]),
+                (pending_doc["document_id"], [evidence_id]),
+            ):
+                db.execute("DELETE FROM document_categories WHERE document_id=?", (doc_id,))
+                db.executemany(
+                    "INSERT INTO document_categories (document_id, category_id) VALUES (?,?)",
+                    [(doc_id, category_id) for category_id in category_ids],
+                )
+                db.execute("UPDATE documents SET category_id=? WHERE id=?", (category_ids[0], doc_id))
             db.commit()
 
         self.post(ch, f"/api/versions/{root_doc['version_id']}/approve")
@@ -589,6 +904,10 @@ class WorkflowTests(Base):
         self.assertEqual(
             self.post(ev, "/api/access-requests", json={"document_id": root_doc["document_id"]}).status_code,
             201,
+        )
+        self.assertEqual(
+            self.post(ev, "/api/access-requests", json={"document_id": other_doc["document_id"]}).status_code,
+            404,
         )
         self.assertEqual(
             ev.get("/api/access-requests").get_json()[0]["document_id"],

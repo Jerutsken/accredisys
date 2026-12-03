@@ -9,7 +9,7 @@ from ..security import permission_required, can, login_required
 from ..version_files import prune_version_files, version_file_path
 
 bp = Blueprint("repo", __name__, url_prefix="/api/documents")
-REQUIRED = ("title", "category_id", "school_year", "semester", "document_type")  # FR-03.2
+REQUIRED = ("title", "school_year", "semester", "document_type")  # FR-03.2
 
 
 def _visible_clause():
@@ -30,7 +30,11 @@ def search():
         abort(403)
     q = request.args
     sql = ("SELECT d.id, d.owner_id, d.title, d.description, d.school_year, d.semester, d.document_type, "
-           "c.name AS category, co.code AS course, d.current_version_id, "
+           "(SELECT group_concat(category_name, ', ') FROM ("
+           "SELECT DISTINCT c.name AS category_name FROM document_categories dc "
+           "JOIN categories c ON c.id=dc.category_id "
+           "WHERE dc.document_id=d.id AND c.is_active=1 ORDER BY c.id"
+           ")) AS category, co.code AS course, d.current_version_id, "
            "(SELECT id FROM document_versions WHERE document_id=d.id ORDER BY version_no DESC LIMIT 1) AS latest_version_id, "
            "(SELECT MAX(version_no) FROM document_versions WHERE document_id=d.id) AS latest_version, "
            "(SELECT status FROM document_versions WHERE document_id=d.id ORDER BY version_no DESC LIMIT 1) AS latest_status, "
@@ -38,13 +42,17 @@ def search():
            "(SELECT COUNT(*) FROM signatories s WHERE s.version_id=(SELECT id FROM document_versions WHERE document_id=d.id ORDER BY version_no DESC LIMIT 1) AND s.signed_at IS NOT NULL) AS sig_done, "
            "EXISTS (SELECT 1 FROM signatories s WHERE s.version_id=(SELECT id FROM document_versions WHERE document_id=d.id ORDER BY version_no DESC LIMIT 1) "
            "AND s.signer_id=? AND s.signed_at IS NULL) AS my_pending_signature "
-           "FROM documents d JOIN categories c ON c.id=d.category_id "
+           "FROM documents d "
            "LEFT JOIN courses co ON co.id=d.course_id WHERE 1=1")
     args: list = []
     if q.get("q"):  # FR-05.1: keyword across title and description
         like = f"%{q['q']}%"
         sql += " AND (d.title LIKE ? OR d.description LIKE ?)"; args += [like, like]
-    for param, col in (("category_id", "d.category_id"), ("course_id", "d.course_id"),
+    if q.get("category_id"):
+        sql += (" AND EXISTS (SELECT 1 FROM document_categories dc "
+                "WHERE dc.document_id=d.id AND dc.category_id=?)")
+        args.append(q["category_id"])
+    for param, col in (("course_id", "d.course_id"),
                        ("school_year", "d.school_year"), ("semester", "d.semester"),
                        ("document_type", "d.document_type")):
         if q.get(param):
@@ -96,27 +104,56 @@ def _add_version(db, doc_id, file, action):
     return vid, n
 
 
+def _validated_category_ids(form, db):
+    raw_ids = form.getlist("category_ids") or form.getlist("category_id")
+    if not raw_ids:
+        abort(400, "Select at least one category.")
+    try:
+        category_ids = list(dict.fromkeys(int(value) for value in raw_ids))
+    except ValueError:
+        abort(400, "Select valid categories.")
+    if any(category_id < 1 for category_id in category_ids):
+        abort(400, "Select valid categories.")
+    placeholders = ",".join("?" for _ in category_ids)
+    valid_count = db.execute(
+        "SELECT COUNT(*) FROM categories c WHERE c.id IN (" + placeholders + ") "
+        "AND c.is_active=1 AND NOT EXISTS ("
+        "SELECT 1 FROM categories child WHERE child.parent_id=c.id AND child.is_active=1)",
+        category_ids,
+    ).fetchone()[0]
+    if valid_count != len(category_ids):
+        abort(400, "Select valid category items.")
+    return category_ids
+
+
 @bp.post("")
 @permission_required("repo.upload")
 def create():
     f, file = request.form, request.files.get("file")
     missing = [k for k in REQUIRED if not f.get(k)]
+    if not (f.getlist("category_ids") or f.getlist("category_id")):
+        missing.append("category_ids")
     if missing or not file:
         abort(400, "Missing required fields: " + ", ".join(missing + ([] if file else ["file"])))
     db = get_db()
+    category_ids = _validated_category_ids(f, db)
     course_id = f.get("course_id") or None
     course_match = "course_id IS NULL" if course_id is None else "course_id=?"
     match_sql = (
-        "SELECT id FROM documents WHERE title=? AND category_id=? AND "
+        "SELECT d.id FROM documents d WHERE d.title=? AND "
         + course_match
-        + " AND school_year=? AND semester=? AND document_type=?"
+        + " AND d.school_year=? AND d.semester=? AND d.document_type=?"
+        + " AND (SELECT COUNT(*) FROM document_categories dc WHERE dc.document_id=d.id)=?"
+        + " AND NOT EXISTS (SELECT 1 FROM document_categories dc WHERE dc.document_id=d.id "
+        + "AND dc.category_id NOT IN (" + ",".join("?" for _ in category_ids) + "))"
     )
-    match_args = [f["title"], f["category_id"]]
+    match_args = [f["title"]]
     if course_id is not None:
         match_args.append(course_id)
     match_args.extend([f["school_year"], f["semester"], f["document_type"]])
+    match_args.extend([len(category_ids), *category_ids])
     if g.user["role"] == "faculty":
-        match_sql += " AND owner_id=?"
+        match_sql += " AND d.owner_id=?"
         match_args.append(g.user["id"])
     matches = db.execute(match_sql, match_args).fetchall()
     if len(matches) > 1:
@@ -138,9 +175,13 @@ def create():
     cur = db.execute(
         "INSERT INTO documents (title, description, category_id, course_id, school_year, semester, document_type, owner_id) "
         "VALUES (?,?,?,?,?,?,?,?)",
-        (f["title"], f.get("description", ""), f["category_id"], course_id,
+        (f["title"], f.get("description", ""), category_ids[0], course_id,
          f["school_year"], f["semester"], f["document_type"], g.user["id"]))
     doc_id = cur.lastrowid
+    db.executemany(
+        "INSERT INTO document_categories (document_id, category_id) VALUES (?,?)",
+        [(doc_id, category_id) for category_id in category_ids],
+    )
     vid, version_no = _add_version(db, doc_id, file, "document.create")
     return jsonify(
         document_id=doc_id,
@@ -224,5 +265,9 @@ def meta():
     """Dropdown data for upload/filter forms."""
     db = get_db()
     return jsonify(
-        categories=[dict(r) for r in db.execute("SELECT * FROM categories ORDER BY name")],
+        categories=[dict(r) for r in db.execute(
+            "SELECT c.*, EXISTS(SELECT 1 FROM categories child "
+            "WHERE child.parent_id=c.id AND child.is_active=1) AS has_children "
+            "FROM categories c WHERE c.is_active=1 ORDER BY c.id"
+        )],
         courses=[dict(r) for r in db.execute("SELECT * FROM courses ORDER BY code")])

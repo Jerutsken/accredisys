@@ -22,7 +22,7 @@ class PreviewBase(Base):
 
     def upload(self, who="f1@t", name="report.docx", data=b"PK fake docx"):
         f = self.login(who)
-        r = self.post(f, "/api/documents", data={"title": "Report", "category_id": 1, "school_year": "2026-2027", "semester": "1st",
+        r = self.post(f, "/api/documents", data={"title": "Report", "category_id": self.category_id, "school_year": "2026-2027", "semester": "1st",
                       "document_type": "report", "file": (io.BytesIO(data), name)}, content_type="multipart/form-data")
         return f, r.get_json()["version_id"]
 

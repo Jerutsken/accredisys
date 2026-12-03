@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS categories (
   id        INTEGER PRIMARY KEY,
   name      TEXT NOT NULL,
   parent_id INTEGER REFERENCES categories(id),   -- main categories -> subcategories (interview 9/11)
+  is_active INTEGER NOT NULL DEFAULT 1,
   UNIQUE(name, parent_id)
 );
 
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS documents (
   id               INTEGER PRIMARY KEY,
   title            TEXT NOT NULL,
   description      TEXT NOT NULL DEFAULT '',
-  category_id      INTEGER NOT NULL REFERENCES categories(id),
+  category_id      INTEGER NOT NULL REFERENCES categories(id), -- legacy primary tag; full set is in document_categories
   course_id        INTEGER REFERENCES courses(id),
   school_year      TEXT NOT NULL,                -- e.g. 2026-2027
   semester         TEXT NOT NULL CHECK (semester IN ('1st','2nd','Summer')),
@@ -43,6 +44,12 @@ CREATE TABLE IF NOT EXISTS documents (
   owner_id         INTEGER NOT NULL REFERENCES users(id),   -- BR-9 data owner
   current_version_id INTEGER,                    -- latest *approved* version (BR-3)
   created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS document_categories (
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  category_id INTEGER NOT NULL REFERENCES categories(id),
+  PRIMARY KEY(document_id, category_id)
 );
 
 -- Version records remain append-only; older file contents may be pruned while audit history is kept.
@@ -191,6 +198,7 @@ CREATE TABLE IF NOT EXISTS backups (
 );
 
 CREATE INDEX IF NOT EXISTS idx_docs_filter ON documents(category_id, course_id, school_year, semester, document_type);
+CREATE INDEX IF NOT EXISTS idx_document_categories_category ON document_categories(category_id, document_id);
 CREATE INDEX IF NOT EXISTS idx_docs_title ON documents(title);
 CREATE INDEX IF NOT EXISTS idx_versions_doc ON document_versions(document_id, version_no);
 

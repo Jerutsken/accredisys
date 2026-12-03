@@ -375,3 +375,25 @@ button:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:640px){.faculty-profile-fields{grid-template-columns:1fr}.faculty-photo-field,.faculty-summary-body{flex-direction:column}.faculty-summary-body dl{grid-template-columns:1fr;gap:2px}.faculty-summary-body dd{margin-bottom:10px}}
 @media(max-width:640px){.account-details,.account-placeholder-form{grid-template-columns:1fr}.account-details dd{margin-bottom:10px}}
 @media(max-width:640px){.course-checkbox-list{grid-template-columns:1fr}}
+.category-picker{min-width:0;margin:8px 0 12px;padding:12px;border:1px solid var(--line);border-radius:10px}
+.category-picker legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--text)}
+.category-count{margin-left:6px;font-weight:400;color:var(--muted)}
+.category-picker-help{margin:0 0 8px;font-size:12px}
+.category-selected{display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin:6px 0 8px}
+.category-chip{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:4px 10px;border:1px solid var(--line);border-radius:16px;background:var(--brand2);color:var(--text);font-size:12px}
+.category-chip span{font-size:15px;line-height:1}
+.category-search{margin:8px 0}
+.category-search input{margin-top:0}
+.category-checklist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:240px;overflow-y:auto;padding:2px}
+.category-group{min-width:0;align-self:start;padding:6px;border:1px solid var(--line);border-radius:8px}
+.category-group-title,.category-subgroup h3{margin:4px 0 6px;font-size:13px;font-weight:600}
+.category-subgroup{min-width:0;margin:6px 0}
+.category-option{display:flex;align-items:flex-start;gap:8px;min-width:0;margin:0;padding:5px;border-radius:6px;color:var(--text);font-size:13px;cursor:pointer}
+.category-option:hover{background:var(--hover)}
+.category-option-root{font-weight:600}
+.category-option input[type="checkbox"]{display:inline-block;flex:0 0 16px;width:16px;height:16px;margin:2px 0 0;accent-color:var(--brand)}
+.category-option span{overflow-wrap:anywhere}
+.category-children{margin-left:10px;border-left:1px solid var(--line);padding-left:6px}
+.category-option[hidden],.category-group[hidden]{display:none!important}
+.category-subgroup[hidden]{display:none!important}
+@media(max-width:640px){.category-checklist{grid-template-columns:1fr}}

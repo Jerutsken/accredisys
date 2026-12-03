@@ -4,6 +4,12 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 let me = null, csrf = "", meta = null;
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const UPLOAD_TOO_LARGE_MESSAGE = "The file exceeds the 25 MB limit. Please try uploading a smaller file.";
+const DOCUMENT_TYPES = [
+  "Syllabus & Course Material",
+  "Faculty Credential",
+  "Department Credential",
+  "Research & Extension Record",
+];
 
 async function api(url, o = {}) {
   o.headers = { ...(o.headers || {}), "X-CSRF-Token": csrf };
@@ -19,6 +25,7 @@ const run = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.
 const statusCls = s => ({ "Current Approved Version": "b-ok", "Completed": "b-ok", "Verified": "b-ok", "Pending Verification": "b-warn", "Expired": "b-bad", "Pending Review": "b-warn", "In Progress": "b-warn", "Requires Revision": "b-bad", "Missing Evidence": "b-bad" }[s] || "");
 const badge = s => `<span class="badge ${statusCls(s)}">${esc(s || "—")}</span>`;
 const opts = (rows, val, lbl, all) => (all ? `<option value="">${all}</option>` : "") + rows.map(r => `<option value="${esc(r[val])}">${esc(typeof lbl === "function" ? lbl(r) : r[lbl])}</option>`).join("");
+const documentTypeOptions = () => DOCUMENT_TYPES.map(type => `<option value="${esc(type)}">${esc(type)}</option>`).join("");
 const table = (heads, rows) => `<div class="tablewrap"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${heads.length}" class="muted">Nothing to show.</td></tr>`}</tbody></table></div>`;
 function modal(html, onSubmit, submitLabel = "Submit") {
   const d = $("#dlg"); d.className = ""; d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:12px"><button class="sec" value="x" formnovalidate>Close</button>${onSubmit ? `<button value="ok">${esc(submitLabel)}</button>` : ""}</div></form>`;
@@ -200,17 +207,57 @@ async function docsTable(el, target) {
 function openUploadDialog(afterUpload) {
   const d = $("#dlg");
   d.className = "upload-dialog";
+  const categoryById = new Map(meta.categories.map(category => [category.id, category]));
+  const childrenByParent = new Map();
+  for (const category of meta.categories) {
+    if (category.parent_id && categoryById.has(category.parent_id)) {
+      const children = childrenByParent.get(category.parent_id) || [];
+      children.push(category);
+      childrenByParent.set(category.parent_id, children);
+    }
+  }
+  const roots = meta.categories.filter(category =>
+    !category.parent_id || !categoryById.has(category.parent_id));
+  const renderCategory = (category, ancestors = []) => {
+    const children = childrenByParent.get(category.id) || [];
+    const path = [...ancestors, category.name];
+    const renderOption = () => `<label class="category-option" data-category-option data-category-name="${esc(path.join(" ").toLowerCase())}">
+      <input type="checkbox" name="category_ids" value="${category.id}" aria-label="Select ${esc(category.name)}"><span>${esc(category.name)}</span></label>`;
+    if (children.length) {
+      const rootGroup = ancestors.length === 0;
+      return `<${rootGroup ? "section" : "div"} class="${rootGroup ? "category-group" : "category-subgroup"}" data-category-group data-category-name="${esc(path.join(" ").toLowerCase())}">
+        <h3 class="category-group-title">${esc(category.name)}</h3>
+        <div class="category-children">${children.map(child => renderCategory(child, path)).join("")}</div>
+      </${rootGroup ? "section" : "div"}>`;
+    }
+    if (ancestors.length === 0) {
+      return `<section class="category-group" data-category-group data-category-name="${esc(path.join(" ").toLowerCase())}">
+       <h3 class="category-group-title">${esc(category.name)}</h3>
+       <div class="category-children">${renderOption()}</div>
+      </section>`;
+    }
+    return renderOption();
+  };
+  const categoryGroups = roots.length
+    ? roots.map(category => renderCategory(category)).join("")
+    : `<p class="muted">No categories are available.</p>`;
   d.innerHTML = `<form id="up"><h2>Upload Document</h2><div class="row">
-    <label>Title*<input name="title" required></label><label>Document type*<select name="document_type" required><option value="" disabled selected>Select document type</option><option value="syllabus">Syllabus</option><option value="exam">Exam</option><option value="credential">Credential</option></select></label></div>
+    <label>Title*<input name="title" required></label><label>Document type*<select name="document_type" required><option value="" disabled selected>Select document type</option>${documentTypeOptions()}</select></label></div>
     <label>Description<input name="description"></label><div class="row">
-    <label>Category*<select name="category_id" required>${opts(meta.categories, "id", c => (c.parent_id ? "— " : "") + c.name)}</select></label>
     <label>Course<select name="course_id">${opts(meta.courses, "id", "code", "None")}</select></label>
     <label>School year*<input name="school_year" required pattern="\\d{4}-\\d{4}" placeholder="2026-2027"></label>
     <label>Semester*<select name="semester"><option>1st</option><option>2nd</option><option>Summer</option></select></label></div>
+    <fieldset class="category-picker" aria-describedby="category-picker-help">
+      <legend>Categories* <span id="category-count" class="category-count">0 selected</span></legend>
+      <p id="category-picker-help" class="muted">Choose at least one category. All selected categories will be saved with the document.</p>
+      <div id="category-selected" class="category-selected" aria-live="polite"><span class="muted">No categories selected.</span></div>
+      <label class="category-search"><span class="sr-only">Search categories</span><input id="category-search" type="search" placeholder="Search categories" autocomplete="off"></label>
+      <div id="category-checklist" class="category-checklist">${categoryGroups}</div>
+    </fieldset>
     <label>File* (pdf, docx, xlsx, pptx, images; max 25 MB)<input id="upload-file" type="file" name="file" required></label>
     <div id="upload-error" class="upload-error hidden" role="alert" aria-live="assertive"></div>
-    <p class="muted">Uploads matching an existing document’s title, category, course, school year, semester, and type are added as a new version for review. Otherwise, a new repository entry is created. Version history is retained; files are kept only for the two latest approved versions, latest pending upload, and latest rejected upload.</p>
-    <div class="row upload-dialog-actions"><button type="button" class="sec" id="cancel-upload">Cancel</button><button type="submit">Upload for review</button></div></form>`;
+    <p class="muted">Uploads matching an existing document’s title, categories, course, school year, semester, and type are added as a new version for review. Otherwise, a new repository entry is created. Version history is retained; files are kept only for the two latest approved versions, latest pending upload, and latest rejected upload.</p>
+    <div class="row upload-dialog-actions"><button type="button" class="sec" id="cancel-upload">Cancel</button><button type="submit" id="submit-upload">Upload for review</button></div></form>`;
   d.onclose = () => { d.className = ""; };
   d.showModal();
   $("#cancel-upload", d).onclick = () => d.close();
@@ -223,6 +270,37 @@ function openUploadDialog(afterUpload) {
     uploadError.textContent = "";
     uploadError.classList.add("hidden");
   };
+  const categoryOptions = [...d.querySelectorAll("[data-category-option]")];
+  const categorySelected = $("#category-selected", d);
+  const categoryCount = $("#category-count", d);
+  const updateCategorySelection = () => {
+    const selected = categoryOptions
+      .filter(option => $("input", option).checked)
+      .map(option => ({ input: $("input", option), name: $("span", option).textContent }));
+    categoryCount.textContent = `${selected.length} selected`;
+    categorySelected.innerHTML = selected.length
+      ? selected.map(category => `<button type="button" class="category-chip" data-remove-category="${category.input.value}" aria-label="Remove ${esc(category.name)}">${esc(category.name)} <span aria-hidden="true">×</span></button>`).join("")
+      : `<span class="muted">No categories selected.</span>`;
+    clearUploadError();
+  };
+  $("#category-checklist", d).onchange = updateCategorySelection;
+  categorySelected.onclick = event => {
+    const removeButton = event.target.closest("[data-remove-category]");
+    if (!removeButton) return;
+    const option = categoryOptions.find(item => $("input", item).value === removeButton.dataset.removeCategory);
+    if (option) $("input", option).checked = false;
+    updateCategorySelection();
+  };
+  $("#category-search", d).oninput = event => {
+    const query = event.target.value.trim().toLowerCase();
+    d.querySelectorAll("[data-category-option]").forEach(option => {
+      option.hidden = Boolean(query) && !option.dataset.categoryName.includes(query);
+    });
+    d.querySelectorAll("[data-category-group]").forEach(group => {
+      group.hidden = Boolean(query) && !group.querySelector("[data-category-option]:not([hidden])");
+    });
+  };
+  updateCategorySelection();
   const fileInput = $("#upload-file", d);
   fileInput.onchange = () => {
     if (fileInput.files[0]?.size > MAX_UPLOAD_BYTES) showUploadError(UPLOAD_TOO_LARGE_MESSAGE);
@@ -230,6 +308,11 @@ function openUploadDialog(afterUpload) {
   };
   $("#up", d).onsubmit = async e => {
     e.preventDefault();
+    const selectedCategoryCount = categoryOptions.filter(option => $("input", option).checked).length;
+    if (!selectedCategoryCount) {
+      showUploadError("Select at least one category.");
+      return;
+    }
     if (fileInput.files[0]?.size > MAX_UPLOAD_BYTES) {
       showUploadError(UPLOAD_TOO_LARGE_MESSAGE);
       return;
@@ -330,9 +413,9 @@ VIEWS.repository = async (el, arg) => {   // 3.1 #3
   el.innerHTML = `<div class="bar2"><h2>Evidence Repository</h2></div>
   <form id="repository-search" class="search repository-search"><input id="gsearch" value="${esc(searchQ)}" placeholder="Search in repository" aria-label="Search documents"><button type="submit">Search</button></form>
   <form id="flt" class="chips"><input type="hidden" name="q" value="${esc(searchQ)}">
-    ${sel("category_id", "Category", opts(meta.categories, "id", "name"))}${sel("course_id", "Course", opts(meta.courses, "id", "code"))}
+    ${sel("document_type", "Type", documentTypeOptions())}${sel("category_id", "Category", opts(meta.categories.filter(category => !category.has_children), "id", "name"))}${sel("course_id", "Course", opts(meta.courses, "id", "code"))}
     <input name="school_year" class="chip" placeholder="School year" size="10">${sel("semester", "Semester", "<option>1st</option><option>2nd</option><option>Summer</option>")}
-    <input name="document_type" class="chip" placeholder="Type" size="9">${sel("approval_status", "Status", "<option>Pending Review</option><option>Current Approved Version</option><option>Requires Revision</option>")}
+    ${sel("approval_status", "Status", "<option>Pending Review</option><option>Current Approved Version</option><option>Requires Revision</option>")}
     <button type="button" class="link" id="clr">Clear filters</button>${["dept_chair", "faculty"].includes(me.role) ? `<button id="new-upload" class="new-upload-button" type="button"><span class="upload-plus" aria-hidden="true"></span>New upload</button>` : ""}</form>
   ${searchQ ? `<p class="muted">Results for “${esc(searchQ)}”</p>` : ""}<div id="docs"></div>`;
   const go = run(() => docsTable(el, $("#docs")));
@@ -410,8 +493,8 @@ VIEWS.certifications = async el => {
 
 VIEWS.requirements = async el => {   // 3.1 #6
   const rows = await api("/api/requirements");
-  el.innerHTML = `<h2>Accreditation Requirement Tracking</h2><div class="panel">${table(["Body", "Code", "Requirement", "Status", "Evidence", ""], rows.map(r => `<tr><td>${esc(r.body)}</td><td>${esc(r.code)}</td><td>${esc(r.description)}</td><td>${badge(r.status)}</td><td>${r.evidence_count}</td><td><div class="requirement-actions"><button class="sm sec" data-e="${r.id}">Manage evidence</button><button class="sm sec" data-l="${r.id}">Link evidence</button>${chair() ? `<button class="sm bad requirement-delete" data-dr="${r.id}">Delete</button>` : ""}</div></td></tr>`))}</div>
-  ${chair() ? `<form id="nr" class="panel"><h3>Add requirement</h3><div class="row"><label>Accrediting body<input name="body" required placeholder="PAASCU"></label><label>Code<input name="code" required></label><label>Description<input name="description" required></label><button>Add</button></div></form>` : ""}`;
+  el.innerHTML = `<h2>Accreditation Requirement Tracking</h2><div class="panel">${table(["Body", "Area", "Requirement", "Status", "Evidence", ""], rows.map(r => `<tr><td>${esc(r.body)}</td><td>${esc(r.code)}</td><td>${esc(r.description)}</td><td>${badge(r.status)}</td><td>${r.evidence_count}</td><td><div class="requirement-actions"><button class="sm sec" data-e="${r.id}">Manage evidence</button><button class="sm sec" data-l="${r.id}">Link evidence</button>${chair() ? `<button class="sm bad requirement-delete" data-dr="${r.id}">Delete</button>` : ""}</div></td></tr>`))}</div>
+  ${chair() ? `<form id="nr" class="panel"><h3>Add requirement</h3><div class="row"><label>Accrediting body<input name="body" required placeholder="PAASCU"></label><label>Area<input name="code" required></label><label>Description<input name="description" required></label><button>Add</button></div></form>` : ""}`;
   el.querySelectorAll("[data-dr]").forEach(b => b.onclick = run(async () => {
     if (!confirm("Delete this requirement? Any linked evidence will be unlinked, but the documents will remain in the repository.")) return;
     await api(`/api/requirements/${b.dataset.dr}`, { method: "DELETE" });
