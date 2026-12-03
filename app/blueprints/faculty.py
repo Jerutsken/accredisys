@@ -9,7 +9,7 @@ from ..security import permission_required, can
 
 bp = Blueprint("faculty", __name__, url_prefix="/api/faculty")
 KINDS = {"education", "credential", "award", "research", "activity"}
-PHOTO_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+PHOTO_EXTENSIONS = {"jpg", "jpeg"}
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 
 
@@ -113,17 +113,12 @@ def update_profile(pid):
     if photo and photo.filename:
         extension = photo.filename.rsplit(".", 1)[-1].lower() if "." in photo.filename else ""
         if extension not in PHOTO_EXTENSIONS:
-            abort(400, "Profile photo must be a JPG, PNG, or WebP image.")
+            abort(400, "Profile photo must be a JPG or JPEG image.")
         data = photo.read(MAX_PHOTO_BYTES + 1)
         if not data or len(data) > MAX_PHOTO_BYTES:
             abort(400, "Profile photo must be non-empty and no larger than 5 MB.")
-        valid_image = (
-            (extension in ("jpg", "jpeg") and data.startswith(b"\xff\xd8\xff"))
-            or (extension == "png" and data.startswith(b"\x89PNG\r\n\x1a\n"))
-            or (extension == "webp" and data.startswith(b"RIFF") and data[8:12] == b"WEBP")
-        )
-        if not valid_image:
-            abort(400, "The selected file is not a valid JPG, PNG, or WebP image.")
+        if not data.startswith(b"\xff\xd8\xff"):
+            abort(400, "The selected file is not a valid JPG or JPEG image.")
         photo_name = f"faculty_{pid}_{uuid.uuid4().hex}.{extension}"
         new_photo_path = _photo_path(photo_name)
         new_photo_path.write_bytes(data)

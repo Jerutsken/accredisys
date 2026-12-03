@@ -504,7 +504,7 @@ VIEWS.profile = async el => {
     profileContainer.innerHTML = editing
       ? `<form id="faculty-profile-form" class="panel faculty-profile-form" enctype="multipart/form-data">
           <h3>Faculty/Teaching Information</h3><p class="muted">Update your faculty details and courses handled. This information is visible to you and the Department Chair.</p>
-          <div class="faculty-photo-field">${facultyPhoto(p, p.id)}<label>2×2 photo (JPG, PNG, or WebP; up to 5 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label></div>
+          <div class="faculty-photo-field">${facultyPhoto(p, p.id)}<label>2×2 photo (JPG or JPEG; up to 5 MB)<input type="file" name="photo" accept=".jpg,.jpeg,image/jpeg"></label></div>
           <div class="faculty-profile-fields">
             <label>Full name<input name="full_name" value="${esc(p.full_name)}" maxlength="160" required></label>
             <label>UST email<input name="ust_email" type="email" value="${esc(p.ust_email || "")}" maxlength="254"></label>

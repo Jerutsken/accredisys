@@ -404,6 +404,25 @@ class WorkflowTests(Base):
             403,
         )
 
+    def test_profile_photo_upload_rejects_non_jpeg_images(self):
+        faculty = self.login("f1@t")
+        profile_id = faculty.get("/api/faculty/me").get_json()["profile"]["id"]
+        for filename, image_data in (
+            ("photo.png", b"\x89PNG\r\n\x1a\nimage-data"),
+            ("photo.jpg", b"\x89PNG\r\n\x1a\nimage-data"),
+        ):
+            response = self.put(
+                faculty,
+                f"/api/faculty/{profile_id}/profile",
+                data={
+                    "full_name": "f1@t",
+                    "faculty_status": "Full-time",
+                    "photo": (io.BytesIO(image_data), filename),
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(response.status_code, 400, filename)
+
     def test_chair_can_edit_own_teaching_information(self):
         chair = self.login("chair@t")
         profile = chair.get("/api/faculty/me").get_json()["profile"]
