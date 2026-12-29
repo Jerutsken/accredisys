@@ -434,6 +434,7 @@ async function versionsDialog(id, after, canUpdate) {   // 3.1 #4 version histor
   const v = await api(`/api/documents/${id}/versions`);
   const d = modal(`<h3>Version history</h3>${table(["Ver", "File", "Status", "Uploaded", "Remarks", ""], v.map(x => `<tr><td>${x.version_no}</td><td>${esc(x.original_name)}</td><td>${badge(x.status)}</td><td>${esc(x.uploaded_at)}</td><td>${esc(x.remarks || "")}</td><td>${x.file_available ? `<a class="button-link" href="#view/${x.id}" onclick="document.getElementById('dlg').close()">Open</a> <a class="button-link" href="/api/documents/${id}/download?version_no=${x.version_no}">Download</a>` : `<span class="muted">File no longer retained</span>`}</td></tr>`))}
     ${canUpdate ? `<h3>Replace uploaded file</h3><p class="muted">The replacement is submitted as Pending Review. The current approved version, if any, remains active until approval.</p><input type="file" name="file" id="nv">` : ""}`);
+  d.classList.add("version-history-dialog");
   if ($("#nv")) { const b = document.createElement("button"); b.type = "button"; b.textContent = "Submit replacement for review"; b.onclick = run(async () => {
     const fd = new FormData(); fd.append("file", $("#nv").files[0] || ""); await api(`/api/documents/${id}/versions`, { method: "POST", body: fd }); toast("Uploaded — pending review."); d.close(); after?.(); }); $("#nv").after(b); }
 }

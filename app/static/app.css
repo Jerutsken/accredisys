@@ -48,6 +48,8 @@ button.sec{background:var(--brand2);color:var(--text)}button.link{background:non
 .fmeta{padding:10px 12px;display:flex;flex-direction:column;gap:4px}.fmeta small{color:var(--muted)}.empty{padding:32px;text-align:center}
 .toast{position:fixed;bottom:20px;left:24px;background:#323232;color:#fff;padding:12px 20px;border-radius:6px;z-index:9;box-shadow:0 3px 10px rgba(0,0,0,.4)}
 dialog{border:0;border-radius:24px;background:var(--card);color:var(--text);max-width:600px;width:92%;padding:20px 24px;box-shadow:0 8px 30px rgba(0,0,0,.35)}dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog.version-history-dialog{width:96%;max-width:1100px}
+@media(min-width:861px){.version-history-dialog table{table-layout:fixed}.version-history-dialog td{overflow-wrap:anywhere}}
 dialog.upload-dialog{max-width:760px;max-height:90vh;overflow-y:auto}.upload-dialog-actions{justify-content:flex-end;margin-top:16px}
 .upload-error{margin:12px 0;padding:12px 16px;border:1px solid color-mix(in srgb,var(--bad) 42%,var(--line));border-left:4px solid var(--bad);border-radius:8px;background:color-mix(in srgb,var(--bad) 8%,var(--card));color:var(--text)}
 .totp-qr{display:block;width:220px;height:220px;max-width:100%;margin:16px auto;image-rendering:pixelated;background:#fff}
