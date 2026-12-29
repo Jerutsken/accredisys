@@ -65,7 +65,7 @@ $("#logout").onclick = run(async () => { await api("/logout", { method: "POST" }
 const SCREENS = {
   home: ["Home", ["dept_chair", "faculty"]],
   repository: ["Evidence Repository", ["dept_chair", "faculty", "external_evaluator"]],
-  requirements: ["Requirements", ["dept_chair", "faculty"]],
+  requirements: ["Requirements", []],
   faculty: ["Faculty/Teaching Information", ["dept_chair"]],
   profile: ["Profile", ["dept_chair", "faculty"]],
   access: ["Access Requests", ["external_evaluator"], true],
